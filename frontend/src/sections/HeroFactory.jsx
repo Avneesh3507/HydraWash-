@@ -96,7 +96,7 @@ export default function HeroFactory({ services, stats }) {
     email: '',
     campusName: 'Main Campus',
     residenceName: 'Hall of Residence 3 (Block B, Room 304)',
-    planId: 'Campus Pro (20 cycles · 60 days)',
+    planId: 'Campus Pro (20 cycles)',
   })
   const [registerSubmitting, setRegisterSubmitting] = useState(false)
   const [registerSuccess, setRegisterSuccess] = useState(null)
@@ -315,11 +315,11 @@ export default function HeroFactory({ services, stats }) {
     const candidateResidence = registerForm.residenceName.trim()
 
     if (!candidateName || !candidateEmail || !candidatePhone || !candidateResidence) {
-      setRegisterError('Please fill in your full name, university email, phone, and residence room.')
+      setRegisterError('Please fill in all required fields.')
       return
     }
     if (!isUniversityEmail(candidateEmail)) {
-      setRegisterError('Please use your official university email address (e.g., name@university.edu or .edu.in / .ac.in). Personal emails like Gmail or Yahoo are not accepted.')
+      setRegisterError('Use an official university email (e.g. .edu or .ac.in).')
       return
     }
 
@@ -1776,53 +1776,39 @@ export default function HeroFactory({ services, stats }) {
 
               {registerSuccess ? (
                 <div className="py-4 text-center flex flex-col items-center">
-                  <div className="w-14 h-14 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] mb-4">
-                    <CheckCircle2 className="w-8 h-8" />
+                  <div className="w-12 h-12 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] mb-3">
+                    <CheckCircle2 className="w-7 h-7" />
                   </div>
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#22C55E]/30 bg-[#22C55E]/10 text-[#22C55E] text-[10px] font-mono uppercase tracking-widest mb-3">
-                    CUSTOMER ACCOUNT ACTIVATED
-                  </span>
-                  <h3 className="text-2xl font-display font-extrabold text-[#F4F1EA] mb-2">
-                    Welcome, {registerSuccess.name}!
+                  <h3 className="text-2xl font-display font-extrabold text-[#F4F1EA] mb-3">
+                    Welcome, {registerSuccess.name}
                   </h3>
-                  
+
                   {/* Allocation Card */}
-                  <div className="my-3 p-3.5 rounded-2xl bg-black/60 border border-[#FF7A1A]/30 text-left w-full max-w-sm space-y-2 text-xs">
+                  <div className="my-2 p-3.5 rounded-2xl bg-black/60 border border-[#FF7A1A]/30 text-left w-full max-w-sm space-y-2 text-xs">
                     <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Registration Method</span>
-                      <span className="font-semibold text-[#F4F1EA] flex items-center gap-1.5">
-                        <Mail className="w-3.5 h-3.5 text-[#FF7A1A] flex-shrink-0" />
-                        <span>{registerSuccess.authProvider}</span>
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">University Email</span>
+                      <span className="text-[#DCD2C4]/70">Email</span>
                       <span className="font-mono text-[#DCD2C4]">{registerSuccess.email}</span>
                     </div>
                     <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Customer ID (PK)</span>
+                      <span className="text-[#DCD2C4]/70">Customer ID</span>
                       <span className="font-mono font-bold text-[#FF7A1A]">{registerSuccess.customerId}</span>
                     </div>
                     <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Allocated Laundry Bag (bag_id)</span>
-                      <span className="font-mono font-bold text-[#22C55E]">{registerSuccess.bagId} (RFID Active)</span>
+                      <span className="text-[#DCD2C4]/70">Bag ID</span>
+                      <span className="font-mono font-bold text-[#22C55E]">{registerSuccess.bagId}</span>
                     </div>
                     <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Campus & Residence</span>
+                      <span className="text-[#DCD2C4]/70">Room</span>
                       <span className="font-medium text-[#F4F1EA]">{registerSuccess.campus} · {registerSuccess.residence}</span>
                     </div>
-                    <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Subscription Plan</span>
+                    <div className="flex items-center justify-between pt-0.5">
+                      <span className="text-[#DCD2C4]/70">Plan</span>
                       <span className="font-medium text-[#FF7A1A]">{registerSuccess.plan}</span>
-                    </div>
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-[#DCD2C4]/70">Account Status</span>
-                      <span className="font-mono font-bold text-[#22C55E]">{registerSuccess.accountStatus}</span>
                     </div>
                   </div>
 
-                  <p className="text-xs text-[#DCD2C4]/80 max-w-sm mb-6 leading-relaxed">
-                    Collect your provisioned RFID laundry bag ({registerSuccess.bagId}) from the Laundry Counter and start automated 24h laundry care.
+                  <p className="text-xs text-[#DCD2C4]/70 mt-2 mb-5">
+                    Collect bag <span className="font-mono text-[#F4F1EA]">{registerSuccess.bagId}</span> at the hostel counter.
                   </p>
                   <div className="flex gap-3 w-full">
                     <button
@@ -1833,7 +1819,7 @@ export default function HeroFactory({ services, stats }) {
                       }}
                       className="flex-1 py-3 rounded-full bg-[#FF7A1A] text-black text-xs font-display font-bold hover:bg-[#ff8c38] transition shadow-md cursor-pointer"
                     >
-                      Book First Drop-off →
+                      Book Drop-off →
                     </button>
                     <button
                       type="button"
@@ -1849,16 +1835,12 @@ export default function HeroFactory({ services, stats }) {
                 </div>
               ) : (
                 <div>
-                  <div className="mb-4 pr-8">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#FF7A1A]/30 bg-[#FF7A1A]/10 text-[#FF7A1A] text-[10px] font-mono uppercase tracking-widest mb-2.5">
-                      <Mail className="w-3 h-3" />
-                      UNIVERSITY EMAIL ONLY · BAG ALLOCATION
-                    </div>
+                  <div className="mb-5 pr-8">
                     <h2 id="register-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
-                      Register with University Email
+                      Register
                     </h2>
-                    <p className="mt-1 text-xs text-[#DCD2C4]/70 leading-relaxed font-body">
-                      Registration is restricted exclusively to verified university email addresses (e.g. <span className="font-mono text-[#F4F1EA]/90">.edu</span>, <span className="font-mono text-[#F4F1EA]/90">.edu.in</span>, <span className="font-mono text-[#F4F1EA]/90">.ac.in</span>).
+                    <p className="mt-1 text-xs text-[#DCD2C4]/70 font-body">
+                      University email required.
                     </p>
                   </div>
 
@@ -1871,43 +1853,28 @@ export default function HeroFactory({ services, stats }) {
 
                   {/* ── UNIVERSITY EMAIL REGISTRATION FORM ──────────────────────── */}
                   <form onSubmit={handleRegisterSubmit} className="space-y-3">
-                    <div className="p-3.5 rounded-2xl bg-black/70 border border-[#FF7A1A]/30 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-mono uppercase tracking-wider text-[#DCD2C4]/70 flex items-center gap-1.5">
-                          <Mail className="w-3.5 h-3.5 text-[#FF7A1A]" />
-                          <span>Official University Email</span>
-                        </span>
-                        <span className="text-[10px] font-mono font-medium text-[#22C55E] bg-[#22C55E]/10 border border-[#22C55E]/20 px-2 py-0.5 rounded-full flex items-center gap-1">
-                          <ShieldCheck className="w-3 h-3" />
-                          <span>Academic Domain Required</span>
-                        </span>
-                      </div>
-                      <div>
-                        <label htmlFor="register-university-email" className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1">
-                          University Email Address *
-                        </label>
-                        <input
-                          id="register-university-email"
-                          type="email"
-                          required
-                          placeholder="heramb.sharma@university.edu"
-                          value={registerForm.email}
-                          onChange={(e) => {
-                            setRegisterForm({ ...registerForm, email: e.target.value })
-                            if (registerError) setRegisterError(null)
-                          }}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
-                        />
-                        <p className="mt-1 text-[10px] text-[#DCD2C4]/50 font-body">
-                          Personal email providers (Gmail, Yahoo, Outlook) cannot be used.
-                        </p>
-                      </div>
+                    <div>
+                      <label htmlFor="register-university-email" className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                        University Email *
+                      </label>
+                      <input
+                        id="register-university-email"
+                        type="email"
+                        required
+                        placeholder="student@university.edu"
+                        value={registerForm.email}
+                        onChange={(e) => {
+                          setRegisterForm({ ...registerForm, email: e.target.value })
+                          if (registerError) setRegisterError(null)
+                        }}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                      />
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Full Name (name) *
+                          Full Name *
                         </label>
                         <input
                           type="text"
@@ -1920,7 +1887,7 @@ export default function HeroFactory({ services, stats }) {
                       </div>
                       <div>
                         <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Student Roll / ID
+                          Roll Number
                         </label>
                         <input
                           type="text"
@@ -1935,7 +1902,7 @@ export default function HeroFactory({ services, stats }) {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Phone Number (phone) *
+                          Phone *
                         </label>
                         <input
                           type="tel"
@@ -1948,7 +1915,7 @@ export default function HeroFactory({ services, stats }) {
                       </div>
                       <div>
                         <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Campus (CAMPUS entity)
+                          Campus
                         </label>
                         <select
                           value={registerForm.campusName}
@@ -1964,7 +1931,7 @@ export default function HeroFactory({ services, stats }) {
 
                     <div>
                       <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        Hostel Residence (RESIDENCE) *
+                        Hostel Room *
                       </label>
                       <select
                         value={registerForm.residenceName}
@@ -1980,39 +1947,32 @@ export default function HeroFactory({ services, stats }) {
 
                     <div>
                       <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        Choose Subscription Plan (SUBSCRIPTION_PLAN)
+                        Plan
                       </label>
                       <select
                         value={registerForm.planId}
                         onChange={(e) => setRegisterForm({ ...registerForm, planId: e.target.value })}
                         className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
                       >
-                        <option value="Campus Basic (10 cycles · ₹499 · 30 days)">Campus Basic (10 cycles · ₹499 · 30 days validity)</option>
-                        <option value="Campus Pro (20 cycles · ₹899 · 60 days)">Campus Pro (20 cycles · ₹899 · 60 days validity) [Recommended]</option>
-                        <option value="Semester Unlimited (50 cycles · ₹1,999 · 120 days)">Semester Unlimited (50 cycles · ₹1,999 · 120 days validity)</option>
+                        <option value="Campus Basic (10 cycles)">Campus Basic · ₹499 (10 cycles)</option>
+                        <option value="Campus Pro (20 cycles)">Campus Pro · ₹899 (20 cycles)</option>
+                        <option value="Semester Unlimited (50 cycles)">Semester Unlimited · ₹1,999 (50 cycles)</option>
                       </select>
-                    </div>
-
-                    {/* Notice of bag RFID allocation */}
-                    <div className="p-2.5 rounded-xl bg-black/50 border border-[#22C55E]/20 text-[11px] flex items-center gap-2 text-[#DCD2C4]/80">
-                      <ShieldCheck className="w-4 h-4 text-[#22C55E] flex-shrink-0" />
-                      <span>Every verified university resident receives a dedicated RFID laundry bag (BAG-XXXX) tied to their room.</span>
                     </div>
 
                     <button
                       type="submit"
                       disabled={registerSubmitting}
-                      className="w-full py-3 rounded-full bg-[#FF7A1A] hover:bg-[#ff8c38] text-black text-xs font-display font-bold shadow-[0_4px_20px_rgba(255,122,26,0.3)] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-1"
+                      className="w-full py-3 rounded-full bg-[#FF7A1A] hover:bg-[#ff8c38] text-black text-xs font-display font-bold shadow-[0_4px_20px_rgba(255,122,26,0.3)] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
                     >
                       {registerSubmitting ? (
                         <>
                           <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
-                          <span>Verifying University Email & Allocating Bag...</span>
+                          <span>Registering...</span>
                         </>
                       ) : (
                         <>
-                          <Mail className="w-3.5 h-3.5" />
-                          <span>Register with University Email & Allocate Bag</span>
+                          <span>Register</span>
                           <ArrowRight className="w-3.5 h-3.5" />
                         </>
                       )}
