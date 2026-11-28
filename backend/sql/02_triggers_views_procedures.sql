@@ -9,6 +9,7 @@ DELIMITER $$
 -- ---------------------------------------------------------------------
 -- ORDER ITEM: price snapshot + subtotal
 -- ---------------------------------------------------------------------
+DROP TRIGGER IF EXISTS trg_oi_bi$$
 CREATE TRIGGER trg_oi_bi BEFORE INSERT ON order_item
 FOR EACH ROW
 BEGIN
@@ -16,6 +17,7 @@ BEGIN
   SET NEW.subtotal   = NEW.quantity * NEW.unit_price;
 END$$
 
+DROP TRIGGER IF EXISTS trg_oi_bu$$
 CREATE TRIGGER trg_oi_bu BEFORE UPDATE ON order_item
 FOR EACH ROW
 BEGIN
@@ -25,6 +27,7 @@ END$$
 -- ---------------------------------------------------------------------
 -- ORDER ITEM -> keep laundry_order.total_count / total_amount in sync
 -- ---------------------------------------------------------------------
+DROP TRIGGER IF EXISTS trg_oi_ai$$
 CREATE TRIGGER trg_oi_ai AFTER INSERT ON order_item
 FOR EACH ROW
 BEGIN
@@ -34,6 +37,7 @@ BEGIN
    WHERE order_id = NEW.order_id;
 END$$
 
+DROP TRIGGER IF EXISTS trg_oi_au$$
 CREATE TRIGGER trg_oi_au AFTER UPDATE ON order_item
 FOR EACH ROW
 BEGIN
@@ -43,6 +47,7 @@ BEGIN
    WHERE order_id = NEW.order_id;
 END$$
 
+DROP TRIGGER IF EXISTS trg_oi_ad$$
 CREATE TRIGGER trg_oi_ad AFTER DELETE ON order_item
 FOR EACH ROW
 BEGIN
@@ -57,6 +62,7 @@ END$$
 --   Created -> Pending -> Accepted -> Ready -> Delivered
 --   Created / Pending / Accepted -> Reverted      (Delivered, Reverted = final)
 -- ---------------------------------------------------------------------
+DROP TRIGGER IF EXISTS trg_order_bu$$
 CREATE TRIGGER trg_order_bu BEFORE UPDATE ON laundry_order
 FOR EACH ROW
 BEGIN
@@ -81,6 +87,7 @@ END$$
 -- wash cycle if the order was reverted.
 -- Session variables @current_staff_id / @status_note are set by the caller
 -- (the Node API, or you in Workbench) just before the UPDATE.
+DROP TRIGGER IF EXISTS trg_order_au$$
 CREATE TRIGGER trg_order_au AFTER UPDATE ON laundry_order
 FOR EACH ROW
 BEGIN
@@ -102,6 +109,7 @@ BEGIN
 END$$
 
 -- First history row when an order is created
+DROP TRIGGER IF EXISTS trg_order_ai$$
 CREATE TRIGGER trg_order_ai AFTER INSERT ON laundry_order
 FOR EACH ROW
 BEGIN
@@ -112,6 +120,7 @@ END$$
 -- ---------------------------------------------------------------------
 -- STORED PROCEDURES
 -- ---------------------------------------------------------------------
+DROP PROCEDURE IF EXISTS sp_update_order_status$$
 CREATE PROCEDURE sp_update_order_status(
   IN p_order_code CHAR(6),
   IN p_new_status VARCHAR(20),
@@ -135,6 +144,7 @@ BEGIN
 END$$
 
 -- Bill / order details for one order (2 result sets: header, lines)
+DROP PROCEDURE IF EXISTS sp_order_details$$
 CREATE PROCEDURE sp_order_details(IN p_order_code CHAR(6))
 BEGIN
   SELECT o.order_code, o.order_date, o.status, o.total_count, o.total_amount,
@@ -161,7 +171,10 @@ DELIMITER ;
 CREATE OR REPLACE VIEW v_customer_quota AS
 SELECT cs.customer_id, cs.subscription_id, sp.plan_name,
        cs.cycles_used, sp.wash_cycles AS cycles_total,
-       sp.wash_cycles - cs.cycles_used AS cycles_left,
+       CASE
+         WHEN sp.wash_cycles IS NULL THEN NULL
+         ELSE GREATEST(sp.wash_cycles - cs.cycles_used, 0)
+       END AS cycles_left,
        cs.start_date, cs.end_date
   FROM customer_subscription cs
   JOIN subscription_plan sp ON sp.plan_id = cs.plan_id
@@ -179,8 +192,32 @@ SELECT o.order_code, o.order_date, o.status, o.total_count,
 CREATE OR REPLACE VIEW v_daily_report AS
 SELECT DATE(order_date) AS day,
        COUNT(*)         AS orders_placed,
-       SUM(total_count) AS items_received,
+       COALESCE(SUM(total_count), 0) AS items_received,
        SUM(status = 'Delivered') AS orders_delivered,
        SUM(status = 'Reverted')  AS orders_reverted
   FROM laundry_order
  GROUP BY DATE(order_date);
+
+CREATE OR REPLACE VIEW v_order_summary AS
+SELECT o.order_id, o.order_code, o.customer_id, c.name AS customer_name, c.bag_id,
+       c.email AS customer_email, c.phone AS customer_phone,
+       CONCAT(ca.campus_name, ' - ', r.residence_name) AS customer_residence,
+       o.order_date, o.status AS order_status, o.total_count, o.total_amount, o.updated_at
+  FROM laundry_order o
+  JOIN customer  c  ON c.customer_id  = o.customer_id
+  JOIN residence r  ON r.residence_id = c.residence_id
+  JOIN campus    ca ON ca.campus_id   = r.campus_id;
+
+CREATE OR REPLACE VIEW v_order_tracking AS
+SELECT o.order_id, o.order_code, o.status AS order_status,
+       c.name AS customer_name, c.bag_id,
+       CONCAT(ca.campus_name, ' - ', r.residence_name) AS residence,
+       p.status AS pickup_status, p.scheduled_time AS pickup_scheduled_time, p.actual_time AS pickup_actual_time,
+       d.status AS delivery_status, d.scheduled_time AS delivery_scheduled_time, d.actual_time AS delivery_actual_time,
+       o.updated_at AS last_updated
+  FROM laundry_order o
+  JOIN customer  c  ON c.customer_id  = o.customer_id
+  JOIN residence r  ON r.residence_id = c.residence_id
+  JOIN campus    ca ON ca.campus_id   = r.campus_id
+  LEFT JOIN delivery p ON o.order_id = p.order_id AND p.delivery_type = 'Pickup'
+  LEFT JOIN delivery d ON o.order_id = d.order_id AND d.delivery_type = 'Delivery';

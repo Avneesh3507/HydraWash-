@@ -256,14 +256,15 @@ export default function HeroFactory({ services, stats }) {
     const totalCost = isSub ? 0 : (Number(bookForm.quantity) || 1) * unitPrice
 
     try {
-      const res = await fetch('/api/orders', {
+      const res = await fetch('/api/book', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          customer_id: 1,
           order_code: generatedOrderCode,
           bag_id: bookForm.bagId,
           delivery_type: bookForm.deliveryType,
+          payment_mode: bookForm.paymentMode,
+          notes: bookForm.notes,
           items: [
             {
               service_id: Number(bookForm.serviceId),
@@ -337,6 +338,7 @@ export default function HeroFactory({ services, stats }) {
           name: candidateName,
           email: candidateEmail,
           phone: candidatePhone,
+          roll_number: registerForm.rollNumber.trim(),
           campus_name: registerForm.campusName,
           residence_name: candidateResidence,
           address: candidateResidence,

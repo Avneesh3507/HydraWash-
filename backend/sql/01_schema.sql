@@ -15,7 +15,7 @@ CREATE TABLE campus (
 CREATE TABLE residence (
   residence_id   INT AUTO_INCREMENT PRIMARY KEY,
   campus_id      INT NOT NULL,
-  residence_name VARCHAR(50) NOT NULL,              -- e.g. BH-2
+  residence_name VARCHAR(80) NOT NULL,              -- e.g. Boys Hostel 1, BH-2
   UNIQUE (campus_id, residence_name),
   FOREIGN KEY (campus_id) REFERENCES campus(campus_id)
 );
@@ -26,7 +26,8 @@ CREATE TABLE customer (
   bag_id         VARCHAR(20)  NOT NULL UNIQUE,      -- e.g. JK1016 (laundry bag tag)
   name           VARCHAR(100) NOT NULL,
   email          VARCHAR(120) NOT NULL UNIQUE,
-  phone          VARCHAR(15)  NOT NULL,
+  phone          VARCHAR(20)  NOT NULL,
+  roll_number    VARCHAR(30)  NULL,
   password_hash  VARCHAR(255) NOT NULL,
   residence_id   INT NOT NULL,                      -- campus is reached via residence
   profile_photo  VARCHAR(255) NULL,
@@ -39,7 +40,7 @@ CREATE TABLE staff (
   staff_id      INT AUTO_INCREMENT PRIMARY KEY,
   name          VARCHAR(100) NOT NULL,
   email         VARCHAR(120) NOT NULL UNIQUE,
-  phone         VARCHAR(15),
+  phone         VARCHAR(20),
   password_hash VARCHAR(255) NOT NULL,
   role          ENUM('Admin','Operator','Delivery') NOT NULL,
   campus_id     INT NOT NULL,
@@ -50,9 +51,9 @@ CREATE TABLE staff (
 -- ---------- Plans / quota ("Wash Cycles Used 6/30") ------------------
 CREATE TABLE subscription_plan (
   plan_id       INT AUTO_INCREMENT PRIMARY KEY,
-  plan_name     VARCHAR(60) NOT NULL UNIQUE,
-  wash_cycles   INT NOT NULL CHECK (wash_cycles > 0),
-  price         DECIMAL(10,2) NOT NULL,
+  plan_name     VARCHAR(80) NOT NULL UNIQUE,
+  wash_cycles   INT NULL CHECK (wash_cycles IS NULL OR wash_cycles > 0),
+  price         DECIMAL(10,2) NOT NULL DEFAULT 0.00,
   validity_days INT NOT NULL CHECK (validity_days > 0)
 );
 
@@ -180,4 +181,23 @@ CREATE TABLE account_deletion_request (              -- "Request Account Deletio
   processed_at DATETIME NULL,
   FOREIGN KEY (customer_id)  REFERENCES customer(customer_id),
   FOREIGN KEY (processed_by) REFERENCES staff(staff_id)
+);
+
+CREATE TABLE complaint (
+  complaint_id INT AUTO_INCREMENT PRIMARY KEY,
+  ticket_code  VARCHAR(20) NOT NULL UNIQUE,
+  customer_id  INT NULL,
+  order_id     INT NULL,
+  residence_id INT NULL,
+  issue_type   VARCHAR(100) NOT NULL,
+  description  TEXT NOT NULL,
+  status       ENUM('Pending','In Review','Resolved','Closed') NOT NULL DEFAULT 'Pending',
+  handled_by   INT NULL,
+  created_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  resolved_at  DATETIME NULL,
+  FOREIGN KEY (customer_id)  REFERENCES customer(customer_id),
+  FOREIGN KEY (order_id)     REFERENCES laundry_order(order_id),
+  FOREIGN KEY (residence_id) REFERENCES residence(residence_id),
+  FOREIGN KEY (handled_by)   REFERENCES staff(staff_id),
+  INDEX idx_complaint_status (status, created_at)
 );

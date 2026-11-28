@@ -90,7 +90,9 @@ router.post('/', asyncHandler(async (req, res) => {
         WHERE cs.customer_id = ? AND cs.status = 'Active' AND CURDATE() BETWEEN cs.start_date AND cs.end_date
         ORDER BY cs.end_date LIMIT 1 FOR UPDATE`, [req.user.id]);
     if (!sub) throw new HttpError(403, 'No active plan. Please buy a plan first.');
-    if (sub.cycles_used >= sub.wash_cycles) throw new HttpError(403, 'All wash cycles in your plan are used');
+    if (sub.wash_cycles !== null && sub.cycles_used >= sub.wash_cycles) {
+      throw new HttpError(403, 'All wash cycles in your plan are used');
+    }
 
     // 2. Every item/service must exist and be active
     const itemIds = [...new Set(lines.map((l) => l.item_id))];

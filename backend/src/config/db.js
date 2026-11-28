@@ -1,12 +1,24 @@
-require('dotenv').config();
+const fs = require('fs');
+const path = require('path');
+const dotenv = require('dotenv');
 const mysql = require('mysql2/promise');
+
+// Load backend/.env first, then repository root .env (without overriding existing env vars)
+for (const envPath of [
+  path.resolve(__dirname, '../../.env'),
+  path.resolve(__dirname, '../../../.env'),
+]) {
+  if (fs.existsSync(envPath)) {
+    dotenv.config({ path: envPath, override: false });
+  }
+}
 
 const pool = mysql.createPool({
   host: process.env.DB_HOST || '127.0.0.1',
   port: Number(process.env.DB_PORT) || 3306,
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME,
+  user: process.env.DB_USER || 'root',
+  password: process.env.DB_PASSWORD || '',
+  database: process.env.DB_NAME || 'hydrawash_db',
   waitForConnections: true,
   connectionLimit: 10,
   multipleStatements: false,   // blocks stacked-query SQL injection
@@ -17,7 +29,7 @@ const pool = mysql.createPool({
 const HINTS = {
   ECONNREFUSED: 'MySQL is not running or host/port in .env is wrong. Start the MySQL service and check DB_HOST / DB_PORT.',
   ER_ACCESS_DENIED_ERROR: 'Wrong DB_USER / DB_PASSWORD. Test the same login in MySQL Workbench. Did you run 00_create_user.sql?',
-  ER_BAD_DB_ERROR: 'Database not found. Run sql/01_schema.sql in Workbench first.',
+  ER_BAD_DB_ERROR: 'Database not found. Run sql/schema.sql or sql/01_schema.sql in Workbench first.',
   ENOTFOUND: 'DB_HOST could not be resolved. Use 127.0.0.1 for a local MySQL.'
 };
 
