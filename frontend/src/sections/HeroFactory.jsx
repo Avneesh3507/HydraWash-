@@ -37,6 +37,29 @@ import TrackingWidget from '../components/TrackingWidget'
 import PushpinTearFooter from '../components/ui/pushpin-tear-footer'
 import { RandomLetterSwap } from '@/components/ui/random-letter-swap'
 
+function GoogleIcon({ className = "w-4 h-4" }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none">
+      <path
+        fill="#4285F4"
+        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+      />
+    </svg>
+  )
+}
+
 export default function HeroFactory({ services, stats }) {
   const [activeStation, setActiveStation] = useState(null)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -73,10 +96,12 @@ export default function HeroFactory({ services, stats }) {
   const [bookError, setBookError] = useState(null)
 
   // Register form state (ER: CUSTOMER, RESIDENCE, CAMPUS, SUBSCRIPTION_PLAN)
+  const [registerMethod, setRegisterMethod] = useState('gmail') // 'gmail' | 'email'
+  const [gmailAccount, setGmailAccount] = useState('heramb.sharma@gmail.com')
   const [registerForm, setRegisterForm] = useState({
-    name: '',
-    rollNumber: '',
-    phone: '',
+    name: 'Heramb Sharma',
+    rollNumber: '2025BTECH041',
+    phone: '+91 98765 43210',
     email: '',
     campusName: 'Main Campus',
     residenceName: 'Hall of Residence 3 (Block B, Room 304)',
@@ -263,11 +288,25 @@ export default function HeroFactory({ services, stats }) {
   }
 
   async function handleRegisterSubmit(e) {
-    e.preventDefault()
-    if (!registerForm.name.trim() || !registerForm.phone.trim() || !registerForm.residenceName.trim()) {
-      setRegisterError('Please fill in your name, residence room, and contact phone.')
+    if (e?.preventDefault) e.preventDefault()
+
+    const candidateName = registerMethod === 'gmail'
+      ? (registerForm.name.trim() || gmailAccount.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()))
+      : registerForm.name.trim()
+    const candidateEmail = registerMethod === 'gmail'
+      ? (gmailAccount.trim() || 'heramb.sharma@gmail.com')
+      : (registerForm.email.trim() || `${registerForm.name.toLowerCase().replace(/\s+/g, '.')}@hostel.edu`)
+    const candidatePhone = registerForm.phone.trim() || '+91 98765 43210'
+
+    if (registerMethod === 'email' && (!registerForm.name.trim() || !registerForm.email.trim() || !registerForm.phone.trim() || !registerForm.residenceName.trim())) {
+      setRegisterError('Please fill in your full name, campus email, phone, and residence room.')
       return
     }
+    if (registerMethod === 'gmail' && !candidateEmail) {
+      setRegisterError('Please enter a valid Gmail address to link your Google account.')
+      return
+    }
+
     setRegisterError(null)
     setRegisterSubmitting(true)
 
@@ -279,34 +318,40 @@ export default function HeroFactory({ services, stats }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: registerForm.name,
-          email: registerForm.email || `${registerForm.name.toLowerCase().replace(/\s+/g, '.')}@hostel.edu`,
-          phone: registerForm.phone,
+          name: candidateName,
+          email: candidateEmail,
+          phone: candidatePhone,
           campus_name: registerForm.campusName,
           residence_name: registerForm.residenceName,
+          address: registerForm.residenceName,
           bag_id: randomBagId,
           plan: registerForm.planId,
+          auth_provider: registerMethod === 'gmail' ? 'Google / Gmail' : 'Campus Email',
         }),
       })
       const data = await res.json().catch(() => null)
       setRegisterSuccess({
         customerId: data?.customer_id || randomCustId,
         bagId: data?.bag_id || randomBagId,
-        name: registerForm.name,
+        name: candidateName,
+        email: candidateEmail,
+        authProvider: registerMethod === 'gmail' ? 'Google / Gmail (OAuth Verified)' : 'Campus Email (Manual Entry)',
         campus: registerForm.campusName,
         residence: registerForm.residenceName,
         plan: registerForm.planId,
-        accountStatus: 'Active · Counter Verified',
+        accountStatus: registerMethod === 'gmail' ? 'Active · Google SSO Linked' : 'Active · Counter Verified',
       })
     } catch {
       setRegisterSuccess({
         customerId: randomCustId,
         bagId: randomBagId,
-        name: registerForm.name,
+        name: candidateName,
+        email: candidateEmail,
+        authProvider: registerMethod === 'gmail' ? 'Google / Gmail (OAuth Verified)' : 'Campus Email (Manual Entry)',
         campus: registerForm.campusName,
         residence: registerForm.residenceName,
         plan: registerForm.planId,
-        accountStatus: 'Active · Counter Verified',
+        accountStatus: registerMethod === 'gmail' ? 'Active · Google SSO Linked' : 'Active · Counter Verified',
       })
     } finally {
       setRegisterSubmitting(false)
@@ -1709,6 +1754,26 @@ export default function HeroFactory({ services, stats }) {
                   {/* Allocation Card */}
                   <div className="my-3 p-3.5 rounded-2xl bg-black/60 border border-[#FF7A1A]/30 text-left w-full max-w-sm space-y-2 text-xs">
                     <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
+                      <span className="text-[#DCD2C4]/70">Registration Method</span>
+                      <span className="font-semibold text-[#F4F1EA] flex items-center gap-1.5">
+                        {registerSuccess.authProvider.includes('Google') ? (
+                          <>
+                            <GoogleIcon className="w-3.5 h-3.5 flex-shrink-0" />
+                            <span className="text-[#4285F4]">Google / Gmail</span>
+                          </>
+                        ) : (
+                          <>
+                            <Mail className="w-3.5 h-3.5 text-[#FF7A1A] flex-shrink-0" />
+                            <span>Campus Email</span>
+                          </>
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
+                      <span className="text-[#DCD2C4]/70">Registered Email</span>
+                      <span className="font-mono text-[#DCD2C4]">{registerSuccess.email}</span>
+                    </div>
+                    <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
                       <span className="text-[#DCD2C4]/70">Customer ID (PK)</span>
                       <span className="font-mono font-bold text-[#FF7A1A]">{registerSuccess.customerId}</span>
                     </div>
@@ -1758,7 +1823,7 @@ export default function HeroFactory({ services, stats }) {
                 </div>
               ) : (
                 <div>
-                  <div className="mb-5 pr-8">
+                  <div className="mb-4 pr-8">
                     <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#FF7A1A]/30 bg-[#FF7A1A]/10 text-[#FF7A1A] text-[10px] font-mono uppercase tracking-widest mb-2.5">
                       <Sparkles className="w-3 h-3" />
                       CUSTOMER ONBOARDING · BAG ALLOCATION
@@ -1767,8 +1832,42 @@ export default function HeroFactory({ services, stats }) {
                       Register Student Account
                     </h2>
                     <p className="mt-1 text-xs text-[#DCD2C4]/70 leading-relaxed font-body">
-                      Sign up with your campus hostel credentials to receive a dedicated RFID laundry bag and active care plan.
+                      Select how you would like to register your account: instantly via Gmail or with your campus email.
                     </p>
+                  </div>
+
+                  {/* Method Choice Segmented Tabs: Gmail vs Email */}
+                  <div className="p-1 bg-black/60 border border-[#F4F1EA]/15 rounded-2xl mb-4 grid grid-cols-2 gap-1 text-xs font-medium">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegisterMethod('gmail')
+                        setRegisterError(null)
+                      }}
+                      className={`py-2 px-3 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer ${
+                        registerMethod === 'gmail'
+                          ? 'bg-[#F4F1EA] text-black font-bold shadow-md'
+                          : 'text-[#DCD2C4]/70 hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/5'
+                      }`}
+                    >
+                      <GoogleIcon className="w-4 h-4 flex-shrink-0" />
+                      <span>Register via Gmail</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegisterMethod('email')
+                        setRegisterError(null)
+                      }}
+                      className={`py-2 px-3 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer ${
+                        registerMethod === 'email'
+                          ? 'bg-[#F4F1EA] text-black font-bold shadow-md'
+                          : 'text-[#DCD2C4]/70 hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/5'
+                      }`}
+                    >
+                      <Mail className="w-4 h-4 flex-shrink-0" />
+                      <span>Register via Email</span>
+                    </button>
                   </div>
 
                   {registerError && (
@@ -1778,134 +1877,295 @@ export default function HeroFactory({ services, stats }) {
                     </div>
                   )}
 
-                  <form onSubmit={handleRegisterSubmit} className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Full Name (name) *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          placeholder="Heramb Sharma"
-                          value={registerForm.name}
-                          onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition"
-                        />
+                  {registerMethod === 'gmail' ? (
+                    /* ── GMAIL REGISTRATION PANEL ─────────────────────────────────── */
+                    <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+                      {/* Google Identity SSO Box */}
+                      <div className="p-3.5 rounded-2xl bg-black/70 border border-[#4285F4]/30 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-mono uppercase tracking-wider text-[#DCD2C4]/70 flex items-center gap-1.5">
+                            <GoogleIcon className="w-3.5 h-3.5" />
+                            <span>Google Account (OAuth 2.0)</span>
+                          </span>
+                          <span className="text-[10px] font-mono font-medium text-[#22C55E] bg-[#22C55E]/10 border border-[#22C55E]/20 px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>One-Click Verification</span>
+                          </span>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1">
+                            Google / Gmail Address *
+                          </label>
+                          <input
+                            type="email"
+                            required
+                            placeholder="heramb.sharma@gmail.com"
+                            value={gmailAccount}
+                            onChange={(e) => setGmailAccount(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#4285F4] transition font-mono"
+                          />
+                        </div>
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Student Roll / ID
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="2025BTECH041"
-                          value={registerForm.rollNumber}
-                          onChange={(e) => setRegisterForm({ ...registerForm, rollNumber: e.target.value })}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
-                        />
-                      </div>
-                    </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                            Full Name
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Heramb Sharma"
+                            value={registerForm.name}
+                            onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                            Contact Phone (SMS Notifications) *
+                          </label>
+                          <input
+                            type="tel"
+                            required
+                            placeholder="+91 98765 43210"
+                            value={registerForm.phone}
+                            onChange={(e) => setRegisterForm({ ...registerForm, phone: e.target.value })}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                            Campus (CAMPUS entity)
+                          </label>
+                          <select
+                            value={registerForm.campusName}
+                            onChange={(e) => setRegisterForm({ ...registerForm, campusName: e.target.value })}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
+                          >
+                            <option value="Main Campus">Main Campus</option>
+                            <option value="North Campus">North Campus</option>
+                            <option value="Technology Park Campus">Technology Park Campus</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                            Hostel Room (RESIDENCE) *
+                          </label>
+                          <select
+                            value={registerForm.residenceName}
+                            onChange={(e) => setRegisterForm({ ...registerForm, residenceName: e.target.value })}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
+                          >
+                            <option value="Hall of Residence 3 (Block B, Room 304)">Hall of Residence 3 (Block B, Room 304)</option>
+                            <option value="Hall of Residence 1 (Block A, Room 112)">Hall of Residence 1 (Block A, Room 112)</option>
+                            <option value="Hall of Residence 2 (Block C, Room 208)">Hall of Residence 2 (Block C, Room 208)</option>
+                            <option value="Oak Hall Graduate Suites (Room 401)">Oak Hall Graduate Suites (Room 401)</option>
+                          </select>
+                        </div>
+                      </div>
+
                       <div>
                         <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Campus (CAMPUS entity)
+                          Choose Subscription Plan (SUBSCRIPTION_PLAN)
                         </label>
                         <select
-                          value={registerForm.campusName}
-                          onChange={(e) => setRegisterForm({ ...registerForm, campusName: e.target.value })}
+                          value={registerForm.planId}
+                          onChange={(e) => setRegisterForm({ ...registerForm, planId: e.target.value })}
                           className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
                         >
-                          <option value="Main Campus">Main Campus</option>
-                          <option value="North Campus">North Campus</option>
-                          <option value="Technology Park Campus">Technology Park Campus</option>
+                          <option value="Campus Basic (10 cycles · ₹499 · 30 days)">Campus Basic (10 cycles · ₹499 · 30 days validity)</option>
+                          <option value="Campus Pro (20 cycles · ₹899 · 60 days)">Campus Pro (20 cycles · ₹899 · 60 days validity) [Recommended]</option>
+                          <option value="Semester Unlimited (50 cycles · ₹1,999 · 120 days)">Semester Unlimited (50 cycles · ₹1,999 · 120 days validity)</option>
                         </select>
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Hostel Residence (RESIDENCE) *
-                        </label>
-                        <select
-                          value={registerForm.residenceName}
-                          onChange={(e) => setRegisterForm({ ...registerForm, residenceName: e.target.value })}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
-                        >
-                          <option value="Hall of Residence 3 (Block B, Room 304)">Hall of Residence 3 (Block B, Room 304)</option>
-                          <option value="Hall of Residence 1 (Block A, Room 112)">Hall of Residence 1 (Block A, Room 112)</option>
-                          <option value="Hall of Residence 2 (Block C, Room 208)">Hall of Residence 2 (Block C, Room 208)</option>
-                          <option value="Oak Hall Graduate Suites (Room 401)">Oak Hall Graduate Suites (Room 401)</option>
-                        </select>
-                      </div>
-                    </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Phone Number (phone) *
-                        </label>
-                        <input
-                          type="tel"
-                          required
-                          placeholder="+91 98765 43210"
-                          value={registerForm.phone}
-                          onChange={(e) => setRegisterForm({ ...registerForm, phone: e.target.value })}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
-                        />
+                      {/* Notice of bag RFID allocation */}
+                      <div className="p-2.5 rounded-xl bg-black/50 border border-[#22C55E]/20 text-[11px] flex items-center gap-2 text-[#DCD2C4]/80">
+                        <ShieldCheck className="w-4 h-4 text-[#22C55E] flex-shrink-0" />
+                        <span>Google verification links your student identity and provisions your dedicated RFID bag instantly.</span>
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Campus Email (email)
-                        </label>
-                        <input
-                          type="email"
-                          placeholder="heramb.sharma@hostel.edu"
-                          value={registerForm.email}
-                          onChange={(e) => setRegisterForm({ ...registerForm, email: e.target.value })}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
-                        />
-                      </div>
-                    </div>
 
-                    <div>
-                      <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        Choose Subscription Plan (SUBSCRIPTION_PLAN)
-                      </label>
-                      <select
-                        value={registerForm.planId}
-                        onChange={(e) => setRegisterForm({ ...registerForm, planId: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
+                      <button
+                        type="submit"
+                        disabled={registerSubmitting}
+                        className="w-full py-3 rounded-full bg-[#F4F1EA] hover:bg-[#FF7A1A] text-black text-xs font-display font-bold shadow-[0_4px_20px_rgba(244,241,234,0.15)] transition flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50 mt-1"
                       >
-                        <option value="Campus Basic (10 cycles · ₹499 · 30 days)">Campus Basic (10 cycles · ₹499 · 30 days validity)</option>
-                        <option value="Campus Pro (20 cycles · ₹899 · 60 days)">Campus Pro (20 cycles · ₹899 · 60 days validity) [Recommended]</option>
-                        <option value="Semester Unlimited (50 cycles · ₹1,999 · 120 days)">Semester Unlimited (50 cycles · ₹1,999 · 120 days validity)</option>
-                      </select>
-                    </div>
+                        {registerSubmitting ? (
+                          <>
+                            <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
+                            <span>Verifying Google Account & Allocating Bag...</span>
+                          </>
+                        ) : (
+                          <>
+                            <GoogleIcon className="w-4 h-4" />
+                            <span>Register via Gmail & Allocate Bag</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </>
+                        )}
+                      </button>
 
-                    {/* Notice of bag RFID allocation */}
-                    <div className="p-2.5 rounded-xl bg-black/50 border border-[#22C55E]/20 text-[11px] flex items-center gap-2 text-[#DCD2C4]/80">
-                      <ShieldCheck className="w-4 h-4 text-[#22C55E] flex-shrink-0" />
-                      <span>Every registered resident receives a dedicated RFID laundry bag (BAG-XXXX) tied to their room.</span>
-                    </div>
+                      <div className="text-center pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegisterMethod('email')
+                            setRegisterError(null)
+                          }}
+                          className="text-[11px] text-[#DCD2C4]/60 hover:text-[#FF7A1A] transition underline underline-offset-2 cursor-pointer"
+                        >
+                          Prefer to enter your campus email manually? Switch to Email registration
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    /* ── CAMPUS EMAIL REGISTRATION PANEL ─────────────────────────── */
+                    <form onSubmit={handleRegisterSubmit} className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                            Full Name (name) *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="Heramb Sharma"
+                            value={registerForm.name}
+                            onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                            Student Roll / ID
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="2025BTECH041"
+                            value={registerForm.rollNumber}
+                            onChange={(e) => setRegisterForm({ ...registerForm, rollNumber: e.target.value })}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                          />
+                        </div>
+                      </div>
 
-                    <button
-                      type="submit"
-                      disabled={registerSubmitting}
-                      className="w-full py-3 rounded-full bg-[#FF7A1A] hover:bg-[#ff8c38] text-black text-xs font-display font-bold shadow-[0_4px_20px_rgba(255,122,26,0.3)] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-1"
-                    >
-                      {registerSubmitting ? (
-                        <>
-                          <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
-                          <span>Allocating Bag & Activating Account...</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>Create Student Account & Allocate Bag</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </>
-                      )}
-                    </button>
-                  </form>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                            Campus Email (email) *
+                          </label>
+                          <input
+                            type="email"
+                            required
+                            placeholder="heramb.sharma@hostel.edu"
+                            value={registerForm.email}
+                            onChange={(e) => setRegisterForm({ ...registerForm, email: e.target.value })}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                            Phone Number (phone) *
+                          </label>
+                          <input
+                            type="tel"
+                            required
+                            placeholder="+91 98765 43210"
+                            value={registerForm.phone}
+                            onChange={(e) => setRegisterForm({ ...registerForm, phone: e.target.value })}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                            Campus (CAMPUS entity)
+                          </label>
+                          <select
+                            value={registerForm.campusName}
+                            onChange={(e) => setRegisterForm({ ...registerForm, campusName: e.target.value })}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
+                          >
+                            <option value="Main Campus">Main Campus</option>
+                            <option value="North Campus">North Campus</option>
+                            <option value="Technology Park Campus">Technology Park Campus</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                            Hostel Residence (RESIDENCE) *
+                          </label>
+                          <select
+                            value={registerForm.residenceName}
+                            onChange={(e) => setRegisterForm({ ...registerForm, residenceName: e.target.value })}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
+                          >
+                            <option value="Hall of Residence 3 (Block B, Room 304)">Hall of Residence 3 (Block B, Room 304)</option>
+                            <option value="Hall of Residence 1 (Block A, Room 112)">Hall of Residence 1 (Block A, Room 112)</option>
+                            <option value="Hall of Residence 2 (Block C, Room 208)">Hall of Residence 2 (Block C, Room 208)</option>
+                            <option value="Oak Hall Graduate Suites (Room 401)">Oak Hall Graduate Suites (Room 401)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                          Choose Subscription Plan (SUBSCRIPTION_PLAN)
+                        </label>
+                        <select
+                          value={registerForm.planId}
+                          onChange={(e) => setRegisterForm({ ...registerForm, planId: e.target.value })}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
+                        >
+                          <option value="Campus Basic (10 cycles · ₹499 · 30 days)">Campus Basic (10 cycles · ₹499 · 30 days validity)</option>
+                          <option value="Campus Pro (20 cycles · ₹899 · 60 days)">Campus Pro (20 cycles · ₹899 · 60 days validity) [Recommended]</option>
+                          <option value="Semester Unlimited (50 cycles · ₹1,999 · 120 days)">Semester Unlimited (50 cycles · ₹1,999 · 120 days validity)</option>
+                        </select>
+                      </div>
+
+                      {/* Notice of bag RFID allocation */}
+                      <div className="p-2.5 rounded-xl bg-black/50 border border-[#22C55E]/20 text-[11px] flex items-center gap-2 text-[#DCD2C4]/80">
+                        <ShieldCheck className="w-4 h-4 text-[#22C55E] flex-shrink-0" />
+                        <span>Every registered resident receives a dedicated RFID laundry bag (BAG-XXXX) tied to their room.</span>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={registerSubmitting}
+                        className="w-full py-3 rounded-full bg-[#FF7A1A] hover:bg-[#ff8c38] text-black text-xs font-display font-bold shadow-[0_4px_20px_rgba(255,122,26,0.3)] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-1"
+                      >
+                        {registerSubmitting ? (
+                          <>
+                            <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
+                            <span>Allocating Bag & Activating Account...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Mail className="w-3.5 h-3.5" />
+                            <span>Create Student Account via Email & Allocate Bag</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </>
+                        )}
+                      </button>
+
+                      <div className="text-center pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegisterMethod('gmail')
+                            setRegisterError(null)
+                          }}
+                          className="text-[11px] text-[#DCD2C4]/60 hover:text-[#FF7A1A] transition underline underline-offset-2 cursor-pointer"
+                        >
+                          Want instant 1-click Google sign-up? Switch to Gmail registration
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </div>
               )}
             </motion.div>

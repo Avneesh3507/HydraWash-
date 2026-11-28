@@ -157,20 +157,23 @@ router.get('/orders/:id', async (req, res) => {
 // ── POST /api/register ────────────────────────────────────────────────────────
 // Register a new hostel resident customer
 router.post('/register', async (req, res) => {
-  const { name, email, phone, address } = req.body;
-  if (!name || !phone || !address) {
-    return res.status(400).json({ error: 'Name, phone number, and hostel address are required.' });
+  const { name, email, phone, address, residence_name, auth_provider } = req.body;
+  const targetAddress = (address || residence_name || 'Main Campus Hostel').trim();
+  const targetPhone = (phone || '+91 98765 43210').trim();
+
+  if (!name || (!phone && !email) || !targetAddress) {
+    return res.status(400).json({ error: 'Name, contact (phone or email), and hostel address are required.' });
   }
 
   try {
     const [result] = await db.query(
       'INSERT INTO customer (name, email, phone, address) VALUES (?, ?, ?, ?)',
-      [name.trim(), email ? email.trim() : null, phone.trim(), address.trim()]
+      [name.trim(), email ? email.trim() : null, targetPhone, targetAddress]
     );
     return res.status(201).json({
       success     : true,
       customer_id : result.insertId,
-      message     : 'Registration successful! Welcome to HydraWash.',
+      message     : `Registration successful via ${auth_provider || 'Email'}! Welcome to HydraWash.`,
     });
   } catch (err) {
     // If table not yet created in dev, respond with success simulation
