@@ -9,10 +9,6 @@ import { useAPI } from './hooks/useAPI'
 import { fetchServices, fetchStats, FALLBACK_SERVICES, FALLBACK_STATS } from './api/services'
 import HeroFactory from './sections/HeroFactory'
 
-// ── Detect prefers-reduced-motion ─────────────────────────────────────────────
-const reducedMotion = typeof window !== 'undefined'
-  && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
 export default function App() {
   // ── Data fetching from Express backend ──────────────────────────────────────
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -21,11 +17,6 @@ export default function App() {
 
   const { data: services } = useAPI(fetchServicesMemo, FALLBACK_SERVICES)
   const { data: stats    } = useAPI(fetchStatsMemo,    FALLBACK_STATS)
-
-  // ── REDUCED-MOTION: accessible static layout ───────────────────────────────
-  if (reducedMotion) {
-    return <StaticFallback services={services} stats={stats} />
-  }
 
   // ── MAIN: Interactive 3D Laundry Factory Hero Page ─────────────────────────
   return (

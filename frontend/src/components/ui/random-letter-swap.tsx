@@ -40,12 +40,10 @@ export function RandomLetterSwap({
 
   return (
     <motion.span
-      className={cn("relative inline-flex items-center overflow-hidden leading-tight select-none", className)}
+      className={cn("relative inline-flex items-center overflow-hidden leading-tight select-none pointer-events-none", className)}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       onClick={onClick}
-      role="button"
-      tabIndex={0}
       aria-label={label}
     >
       <span className="inline-flex" aria-hidden="true">

@@ -39,7 +39,6 @@ html {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   background: #000000;
-  transform: translateZ(0);
 }
 
 body {

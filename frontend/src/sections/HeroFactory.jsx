@@ -121,23 +121,42 @@ export default function HeroFactory({ services, stats }) {
   }, [])
 
   useEffect(() => {
+    // Expose programmatic modal opener for direct access
+    if (typeof window !== 'undefined') {
+      window.openHydraModal = (modalName) => {
+        if (['track', 'complaint', 'profile', 'book', 'register'].includes(modalName)) {
+          setActiveModal(modalName)
+        }
+      }
+    }
+
     const handleGlobalClick = (e) => {
-      // Find closest link or button
-      const target = e.target.closest('a, button')
+      // Find closest link, button, or data-modal trigger
+      const target = e.target.closest('a, button, [data-modal]')
       if (!target) return
 
       // CRITICAL: If click originated inside an active modal dialog, do NOT intercept!
       if (target.closest('[role="dialog"]')) return
 
+      const modalAttr = target.getAttribute('data-modal') || target.closest('[data-modal]')?.getAttribute('data-modal')
+      if (modalAttr && ['track', 'complaint', 'profile', 'book', 'register'].includes(modalAttr)) {
+        e.preventDefault()
+        e.stopPropagation()
+        setActiveModal(modalAttr)
+        return
+      }
+
       const href = (target.getAttribute('href') || '').toLowerCase().trim()
       const text = (target.innerText || target.textContent || '').toLowerCase().trim()
+      const ariaLabel = (target.getAttribute('aria-label') || '').toLowerCase().trim()
 
       if (
         href === '#tracking' ||
         href.includes('#tracking') ||
         text.includes('track id') ||
         text.includes('track load') ||
-        text.includes('real-time tracker')
+        text.includes('real-time tracker') ||
+        ariaLabel.includes('track')
       ) {
         e.preventDefault()
         e.stopPropagation()
@@ -149,7 +168,8 @@ export default function HeroFactory({ services, stats }) {
         href === '#complaint' ||
         href.includes('#complaint') ||
         text === 'complaint' ||
-        text.includes('file a complaint')
+        text.includes('file a complaint') ||
+        ariaLabel.includes('complaint')
       ) {
         e.preventDefault()
         e.stopPropagation()
@@ -162,7 +182,8 @@ export default function HeroFactory({ services, stats }) {
         href === '#profile' ||
         href.includes('#profile') ||
         text === 'profile' ||
-        text.includes('resident profile')
+        text.includes('resident profile') ||
+        ariaLabel.includes('profile')
       ) {
         e.preventDefault()
         e.stopPropagation()
@@ -176,7 +197,8 @@ export default function HeroFactory({ services, stats }) {
         href.includes('#book') ||
         text.includes('book a drop-off') ||
         text.includes('book pickup') ||
-        text.includes('book a pickup')
+        text.includes('book a pickup') ||
+        ariaLabel.includes('book')
       ) {
         e.preventDefault()
         e.stopPropagation()
@@ -190,7 +212,8 @@ export default function HeroFactory({ services, stats }) {
         href.includes('#register') ||
         text === 'register' ||
         text.includes('register student') ||
-        text.includes('create student account')
+        text.includes('create student account') ||
+        ariaLabel.includes('register')
       ) {
         e.preventDefault()
         e.stopPropagation()
@@ -200,7 +223,12 @@ export default function HeroFactory({ services, stats }) {
     }
 
     document.addEventListener('click', handleGlobalClick, true) // capture phase
-    return () => document.removeEventListener('click', handleGlobalClick, true)
+    return () => {
+      document.removeEventListener('click', handleGlobalClick, true)
+      if (typeof window !== 'undefined') {
+        delete window.openHydraModal
+      }
+    }
   }, [])
 
   useEffect(() => {
@@ -488,6 +516,7 @@ export default function HeroFactory({ services, stats }) {
               <button
                 key={item.id}
                 type="button"
+                data-modal={item.id}
                 onClick={() => setActiveModal(item.id)}
                 className="px-3.5 sm:px-4 py-1.5 rounded-full text-xs lg:text-sm font-medium text-[#DCD2C4] hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 transition-all duration-200 cursor-pointer"
               >
@@ -495,7 +524,6 @@ export default function HeroFactory({ services, stats }) {
                   label={item.label}
                   staggerDuration={0.025}
                   transition={{ duration: 0.6, type: "spring" }}
-                  onClick={() => setActiveModal(item.id)}
                 />
               </button>
             ))}
@@ -507,6 +535,7 @@ export default function HeroFactory({ services, stats }) {
             <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
               <button
                 type="button"
+                data-modal="register"
                 onClick={() => setActiveModal('register')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs lg:text-sm font-medium hover:border-[#FF7A1A]/60 hover:text-[#FF7A1A] hover:bg-[#FF7A1A]/10 transition-all cursor-pointer"
               >
@@ -518,6 +547,7 @@ export default function HeroFactory({ services, stats }) {
             <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
               <button
                 type="button"
+                data-modal="book"
                 onClick={() => setActiveModal('book')}
                 className="inline-flex items-center gap-1.5 px-4 sm:px-5 py-2 rounded-full bg-[#F4F1EA] text-black text-xs sm:text-sm font-display font-bold hover:bg-[#FF7A1A] hover:text-black transition-all shadow-[0_2px_14px_rgba(255,122,26,0.3)] cursor-pointer"
               >
@@ -554,6 +584,7 @@ export default function HeroFactory({ services, stats }) {
               <div className="flex flex-col space-y-2 font-medium text-sm">
                 <button
                   type="button"
+                  data-modal="complaint"
                   onClick={() => { setMenuOpen(false); setActiveModal('complaint'); }}
                   className="w-full text-left px-3 py-2 rounded-xl text-[#DCD2C4] hover:text-[#FF7A1A] hover:bg-[#F4F1EA]/10 transition-colors cursor-pointer"
                 >
@@ -561,6 +592,7 @@ export default function HeroFactory({ services, stats }) {
                 </button>
                 <button
                   type="button"
+                  data-modal="track"
                   onClick={() => { setMenuOpen(false); setActiveModal('track'); }}
                   className="w-full text-left px-3 py-2 rounded-xl text-[#DCD2C4] hover:text-[#FF7A1A] hover:bg-[#F4F1EA]/10 transition-colors cursor-pointer"
                 >
@@ -568,6 +600,7 @@ export default function HeroFactory({ services, stats }) {
                 </button>
                 <button
                   type="button"
+                  data-modal="profile"
                   onClick={() => { setMenuOpen(false); setActiveModal('profile'); }}
                   className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-xl text-[#DCD2C4] hover:text-[#FF7A1A] hover:bg-[#F4F1EA]/10 transition-colors cursor-pointer"
                 >
@@ -576,6 +609,7 @@ export default function HeroFactory({ services, stats }) {
                 </button>
                 <button
                   type="button"
+                  data-modal="register"
                   onClick={() => { setMenuOpen(false); setActiveModal('register'); }}
                   className="w-full text-left px-3 py-2 rounded-xl text-[#DCD2C4] hover:text-[#FF7A1A] hover:bg-[#F4F1EA]/10 transition-colors cursor-pointer"
                 >
@@ -585,6 +619,7 @@ export default function HeroFactory({ services, stats }) {
               <div className="pt-3 border-t border-[#F4F1EA]/10">
                 <button
                   type="button"
+                  data-modal="book"
                   className="w-full text-center rounded-full bg-[#F4F1EA] py-3 text-sm font-bold text-black shadow-md hover:bg-[#FF7A1A] transition-colors cursor-pointer"
                   onClick={() => { setMenuOpen(false); setActiveModal('book'); }}
                 >
@@ -657,6 +692,7 @@ export default function HeroFactory({ services, stats }) {
               <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}>
                 <button
                   type="button"
+                  data-modal="book"
                   onClick={() => setActiveModal('book')}
                   className="inline-flex w-full sm:w-auto items-center justify-center gap-2 px-7 py-3.5 rounded-full bg-[#F4F1EA] text-black text-sm font-display font-bold hover:bg-[#FF7A1A] hover:text-black transition-all shadow-[0_4px_20px_rgba(255,122,26,0.25)] cursor-pointer"
                 >
@@ -667,6 +703,7 @@ export default function HeroFactory({ services, stats }) {
               <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}>
                 <button
                   type="button"
+                  data-modal="register"
                   onClick={() => setActiveModal('register')}
                   className="inline-flex w-full sm:w-auto items-center justify-center gap-2 px-6 py-3.5 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-sm font-medium hover:border-[#FF7A1A]/60 hover:text-[#FF7A1A] hover:bg-[#FF7A1A]/10 backdrop-blur-md transition-all cursor-pointer"
                 >
@@ -952,20 +989,21 @@ export default function HeroFactory({ services, stats }) {
             {
               title: "care cycles",
               links: [
-                { label: "Deep Wash Cycle", href: "#how-it-works" },
-                { label: "Tumble Dry Cycle", href: "#how-it-works" },
-                { label: "Steam Press Finish", href: "#how-it-works" },
-                { label: "Garment Pack & Seal", href: "#how-it-works" },
+                { label: "Book a Drop-off", href: "#book" },
+                { label: "Register Student", href: "#register" },
+                { label: "Track by Bag ID", href: "#tracking" },
+                { label: "Resident Profile", href: "#profile" },
+                { label: "File a Complaint", href: "#complaint" },
               ],
-              cta: { label: "book pickup.", href: "/orders/new" },
+              cta: { label: "book pickup.", href: "#book" },
             },
             {
               title: "operations",
               links: [
                 { label: "Live Dashboard", href: "#dashboard" },
-                { label: "4-Stage Journey", href: "#how-it-works" },
                 { label: "Real-time Tracker", href: "#tracking" },
-                { label: "Eco-Safety Guarantee", href: "#" },
+                { label: "Register Account", href: "#register" },
+                { label: "Complaint Desk", href: "#complaint" },
               ],
               cta: { label: "track load.", href: "#tracking" },
             },
@@ -985,7 +1023,11 @@ export default function HeroFactory({ services, stats }) {
       {typeof document !== 'undefined' && createPortal(
         <AnimatePresence>
           {activeModal && (
-            <div className="fixed inset-0 z-[9999] overflow-y-auto overflow-x-hidden">
+            <div
+              id="hydrawash-modal-portal"
+              style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999999 }}
+              className="fixed inset-0 z-[999999] overflow-y-auto overflow-x-hidden"
+            >
               {/* Backdrop */}
               <motion.div
                 key="modal-backdrop"
@@ -993,6 +1035,7 @@ export default function HeroFactory({ services, stats }) {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.2 }}
+                style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
                 className="fixed inset-0 bg-black/85 backdrop-blur-md"
                 onClick={() => {
                   setActiveModal(null)
