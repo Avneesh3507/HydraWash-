@@ -26,8 +26,21 @@ function requireFields(body, fields) {
   }
 }
 
+const PERSONAL_EMAIL_DOMAINS = new Set([
+  'gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.in',
+  'hotmail.com', 'outlook.com', 'live.com', 'icloud.com',
+  'me.com', 'aol.com', 'proton.me', 'protonmail.com',
+  'rediffmail.com', 'zoho.com', 'yandex.com', 'mail.com',
+]);
+
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+const isUniversityEmail = (s) => {
+  if (!isEmail(String(s || '').trim())) return false;
+  const domain = String(s).trim().toLowerCase().split('@')[1];
+  if (PERSONAL_EMAIL_DOMAINS.has(domain)) return false;
+  return /(\.edu(\.[a-z]{2,})?$|\.ac\.[a-z]{2,}$|university|college|campus|institute|hostel)/i.test(domain);
+};
 const isPhone = (s) => /^[0-9+\-\s]{7,15}$/.test(s);
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
 
-module.exports = { STATUSES, NEXT_STATUS, pageParams, requireFields, isEmail, isPhone, isDate };
+module.exports = { STATUSES, NEXT_STATUS, pageParams, requireFields, isEmail, isUniversityEmail, isPhone, isDate };

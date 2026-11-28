@@ -7,6 +7,7 @@
 const express = require('express');
 const router  = express.Router();
 const db      = require('../config/db');
+const { isUniversityEmail } = require('../utils/helpers');
 
 // ── In-Memory Fallbacks (Used if MySQL connection is unconfigured or offline) ─
 const F_SERVICES = [
@@ -155,25 +156,32 @@ router.get('/orders/:id', async (req, res) => {
 });
 
 // ── POST /api/register ────────────────────────────────────────────────────────
-// Register a new hostel resident customer
+// Register a new hostel resident customer (university email required)
 router.post('/register', async (req, res) => {
-  const { name, email, phone, address, residence_name, auth_provider } = req.body;
+  const { name, email, phone, address, residence_name } = req.body;
   const targetAddress = (address || residence_name || 'Main Campus Hostel').trim();
   const targetPhone = (phone || '+91 98765 43210').trim();
+  const targetEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
 
-  if (!name || (!phone && !email) || !targetAddress) {
-    return res.status(400).json({ error: 'Name, contact (phone or email), and hostel address are required.' });
+  if (!name || !targetEmail || !targetPhone || !targetAddress) {
+    return res.status(400).json({ error: 'Name, university email, phone, and hostel address are required.' });
+  }
+
+  if (!isUniversityEmail(targetEmail)) {
+    return res.status(400).json({
+      error: 'Only official university email addresses (e.g., .edu, .edu.in, .ac.in) are permitted.',
+    });
   }
 
   try {
     const [result] = await db.query(
       'INSERT INTO customer (name, email, phone, address) VALUES (?, ?, ?, ?)',
-      [name.trim(), email ? email.trim() : null, targetPhone, targetAddress]
+      [name.trim(), targetEmail, targetPhone, targetAddress]
     );
     return res.status(201).json({
       success     : true,
       customer_id : result.insertId,
-      message     : `Registration successful via ${auth_provider || 'Email'}! Welcome to HydraWash.`,
+      message     : 'Registration successful with your university email! Welcome to HydraWash.',
     });
   } catch (err) {
     // If table not yet created in dev, respond with success simulation
