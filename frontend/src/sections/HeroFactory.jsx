@@ -95,8 +95,8 @@ export default function HeroFactory({ services, stats }) {
     phone: '+91 98765 43210',
     email: '',
     campusName: 'Main Campus',
-    residenceName: 'Hall of Residence 3 (Block B, Room 304)',
-    planId: 'Campus Pro (20 cycles)',
+    residenceName: 'Boys Hostel 1',
+    planId: 'Student — 30 cycles per year',
   })
   const [registerSubmitting, setRegisterSubmitting] = useState(false)
   const [registerSuccess, setRegisterSuccess] = useState(null)
@@ -1798,11 +1798,11 @@ export default function HeroFactory({ services, stats }) {
                       <span className="font-mono font-bold text-[#22C55E]">{registerSuccess.bagId}</span>
                     </div>
                     <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Room</span>
+                      <span className="text-[#DCD2C4]/70">Residence</span>
                       <span className="font-medium text-[#F4F1EA]">{registerSuccess.campus} · {registerSuccess.residence}</span>
                     </div>
                     <div className="flex items-center justify-between pt-0.5">
-                      <span className="text-[#DCD2C4]/70">Plan</span>
+                      <span className="text-[#DCD2C4]/70">Subscription Plan</span>
                       <span className="font-medium text-[#FF7A1A]">{registerSuccess.plan}</span>
                     </div>
                   </div>
@@ -1839,9 +1839,6 @@ export default function HeroFactory({ services, stats }) {
                     <h2 id="register-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
                       Register
                     </h2>
-                    <p className="mt-1 text-xs text-[#DCD2C4]/70 font-body">
-                      University email required.
-                    </p>
                   </div>
 
                   {registerError && (
@@ -1923,40 +1920,43 @@ export default function HeroFactory({ services, stats }) {
                           className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
                         >
                           <option value="Main Campus">Main Campus</option>
-                          <option value="North Campus">North Campus</option>
-                          <option value="Technology Park Campus">Technology Park Campus</option>
+                          <option value="Off Campus">Off Campus</option>
+                          <option value="HSB">HSB</option>
+                          <option value="Staff">Staff</option>
                         </select>
                       </div>
                     </div>
 
                     <div>
                       <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        Hostel Room *
+                        Residence
                       </label>
                       <select
                         value={registerForm.residenceName}
                         onChange={(e) => setRegisterForm({ ...registerForm, residenceName: e.target.value })}
                         className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
                       >
-                        <option value="Hall of Residence 3 (Block B, Room 304)">Hall of Residence 3 (Block B, Room 304)</option>
-                        <option value="Hall of Residence 1 (Block A, Room 112)">Hall of Residence 1 (Block A, Room 112)</option>
-                        <option value="Hall of Residence 2 (Block C, Room 208)">Hall of Residence 2 (Block C, Room 208)</option>
-                        <option value="Oak Hall Graduate Suites (Room 401)">Oak Hall Graduate Suites (Room 401)</option>
+                        <option value="Boys Hostel 1">Boys Hostel 1</option>
+                        <option value="Boys Hostel 2">Boys Hostel 2</option>
+                        <option value="Girls Hostel 1">Girls Hostel 1</option>
+                        <option value="Girls Hostel 2">Girls Hostel 2</option>
+                        <option value="2BHK">2BHK</option>
+                        <option value="3BHK">3BHK</option>
+                        <option value="MDC">MDC</option>
                       </select>
                     </div>
 
                     <div>
                       <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        Plan
+                        Subscription Plan
                       </label>
                       <select
                         value={registerForm.planId}
                         onChange={(e) => setRegisterForm({ ...registerForm, planId: e.target.value })}
                         className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
                       >
-                        <option value="Campus Basic (10 cycles)">Campus Basic · ₹499 (10 cycles)</option>
-                        <option value="Campus Pro (20 cycles)">Campus Pro · ₹899 (20 cycles)</option>
-                        <option value="Semester Unlimited (50 cycles)">Semester Unlimited · ₹1,999 (50 cycles)</option>
+                        <option value="Student — 30 cycles per year">Student — 30 cycles per year</option>
+                        <option value="Staff — Free (Unlimited cycles)">Staff — Free (Unlimited cycles)</option>
                       </select>
                     </div>
 
