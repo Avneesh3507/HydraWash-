@@ -8,7 +8,7 @@ const { isPhone } = require('../utils/helpers');
 router.use(requireAuth('customer'));
 
 const PROFILE_SQL = `
-  SELECT c.customer_id, c.name, c.email, c.phone, c.bag_id, c.profile_photo, c.account_status,
+  SELECT c.customer_id, c.name, c.email, c.phone, c.roll_number, c.bag_id, c.profile_photo, c.account_status,
          ca.campus_name AS campus, r.residence_name AS residence, r.residence_id
     FROM customer c
     JOIN residence r ON r.residence_id = c.residence_id
@@ -31,13 +31,42 @@ router.get('/', asyncHandler(async (req, res) => {
 
 // PATCH /api/me -> edit profile
 router.patch('/', asyncHandler(async (req, res) => {
-  const { name, phone, residence_id, profile_photo } = req.body;
+  const { name, phone, residence_id, campus_name, residence_name, profile_photo } = req.body;
   if (phone !== undefined && !isPhone(String(phone))) throw new HttpError(400, 'Invalid phone number');
+
+  let resolvedResidenceId = residence_id ?? null;
+  if (!resolvedResidenceId && residence_name) {
+    const cName = String(campus_name || '').trim();
+    const rName = String(residence_name).trim();
+    if (cName) {
+      let [[campus]] = await db.query('SELECT campus_id FROM campus WHERE campus_name = ? LIMIT 1', [cName]);
+      if (!campus) {
+        await db.query('INSERT IGNORE INTO campus (campus_name) VALUES (?)', [cName]);
+        [[campus]] = await db.query('SELECT campus_id FROM campus WHERE campus_name = ? LIMIT 1', [cName]);
+      }
+      let [[resRow]] = await db.query(
+        'SELECT residence_id FROM residence WHERE campus_id = ? AND residence_name = ? LIMIT 1',
+        [campus.campus_id, rName]
+      );
+      if (!resRow) {
+        await db.query('INSERT IGNORE INTO residence (campus_id, residence_name) VALUES (?, ?)', [campus.campus_id, rName]);
+        [[resRow]] = await db.query(
+          'SELECT residence_id FROM residence WHERE campus_id = ? AND residence_name = ? LIMIT 1',
+          [campus.campus_id, rName]
+        );
+      }
+      resolvedResidenceId = resRow?.residence_id ?? null;
+    } else {
+      const [[resRow]] = await db.query('SELECT residence_id FROM residence WHERE residence_name = ? LIMIT 1', [rName]);
+      resolvedResidenceId = resRow?.residence_id ?? null;
+    }
+  }
+
   await db.query(
     `UPDATE customer SET name = COALESCE(?, name), phone = COALESCE(?, phone),
             residence_id = COALESCE(?, residence_id), profile_photo = COALESCE(?, profile_photo)
       WHERE customer_id = ?`,
-    [name ?? null, phone ?? null, residence_id ?? null, profile_photo ?? null, req.user.id]);
+    [name ? String(name).trim() : null, phone ? String(phone).trim() : null, resolvedResidenceId, profile_photo ?? null, req.user.id]);
   const [[p]] = await db.query(PROFILE_SQL, [req.user.id]);
   res.json(p);
 }));

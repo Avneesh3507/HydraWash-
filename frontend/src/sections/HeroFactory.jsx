@@ -1,14 +1,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // src/sections/HeroFactory.jsx
-// Luxury Theme: Black, Orange, and Beige – Updated with official HydraWash typography logo
+// Interactive 3D Laundry Interface + Live Database Operations & Modals
 // ─────────────────────────────────────────────────────────────────────────────
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import {
-  motion,
-  useInView,
-  AnimatePresence,
-} from 'motion/react'
+import { motion, useInView, AnimatePresence } from 'motion/react'
 import {
   ArrowRight,
   Truck,
@@ -26,16 +22,40 @@ import {
   MapPin,
   Phone,
   Mail,
-  Calendar,
-  CreditCard,
-  Tag,
+  Lock,
   LogOut,
-  Check,
+  Plus,
+  Trash2,
+  Bell,
 } from 'lucide-react'
 import AgenticFactory3D from '../components/ui/agentic-factory-3d'
 import TrackingWidget from '../components/TrackingWidget'
 import PushpinTearFooter from '../components/ui/pushpin-tear-footer'
 import { RandomLetterSwap } from '@/components/ui/random-letter-swap'
+import {
+  getAuthToken,
+  getAuthRole,
+  setAuthToken,
+  registerStudent,
+  loginStudent,
+  loginStaff,
+  fetchMe,
+  fetchMyHome,
+  fetchMyOrders,
+  fetchMyNotifications,
+  markAllNotificationsRead,
+  fetchMyComplaints,
+  updateMyProfile,
+  requestAccountDeletion,
+  fetchMetaItems,
+  fetchMetaPlans,
+  bookDropoff,
+  fileComplaint,
+  fetchAdminOrders,
+  updateAdminOrderStatus,
+  fetchAdminComplaints,
+  updateAdminComplaintStatus,
+} from '../api/services'
 
 const PERSONAL_EMAIL_DOMAINS = new Set([
   'gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.in',
@@ -43,6 +63,65 @@ const PERSONAL_EMAIL_DOMAINS = new Set([
   'me.com', 'aol.com', 'proton.me', 'protonmail.com',
   'rediffmail.com', 'zoho.com', 'yandex.com', 'mail.com',
 ])
+
+const CAMPUS_OPTIONS = ['Main Campus', 'Off Campus', 'HSB', 'Staff']
+const RESIDENCE_OPTIONS = ['Boys Hostel 1', 'Boys Hostel 2', 'Girls Hostel 1', 'Girls Hostel 2', '2BHK', '3BHK', 'MDC']
+const ISSUE_REASONS = [
+  'Wash Quality / Stains not removed',
+  'Missing Garment / Item Count Mismatch',
+  'Turnaround Delay (> 24 hours)',
+  'Damaged Fabric or Button',
+  'Locker / Counter Handover Issue',
+  'Other Service Concern',
+]
+const DELIVERY_OPTIONS = [
+  'Hostel Counter Desk',
+  'Campus Smart Locker',
+  'Hostel Room Drop',
+]
+const STAFF_NEXT_STATUS = {
+  Created: ['Pending', 'Reverted'],
+  Pending: ['Accepted', 'Reverted'],
+  Accepted: ['Ready', 'Reverted'],
+  Ready: ['Delivered'],
+  Delivered: [],
+  Reverted: [],
+}
+
+const DEFAULT_PLANS = [
+  { plan_id: 'Student — 30 cycles per year', plan_name: 'Student — 30 cycles per year' },
+  { plan_id: 'Staff — Free (Unlimited cycles)', plan_name: 'Staff — Free (Unlimited cycles)' },
+]
+
+const EMPTY_COMPLAINT_FORM = {
+  orderCode: '',
+  bagId: '',
+  residenceName: '',
+  issueType: '',
+  description: '',
+}
+
+const EMPTY_BOOK_FORM = {
+  serviceId: '',
+  itemId: '',
+  quantity: '',
+  basket: [],
+  bagId: '',
+  paymentMode: '',
+  deliveryType: '',
+  notes: '',
+}
+
+const EMPTY_REGISTER_FORM = {
+  name: '',
+  rollNumber: '',
+  phone: '',
+  email: '',
+  password: '',
+  campusName: '',
+  residenceName: '',
+  planId: '',
+}
 
 function isUniversityEmail(email) {
   const normalized = String(email || '').trim().toLowerCase()
@@ -53,57 +132,202 @@ function isUniversityEmail(email) {
   return /(\.edu(\.[a-z]{2,})?$|\.ac\.[a-z]{2,}$|university|college|campus|institute|hostel)/i.test(domain)
 }
 
-export default function HeroFactory({ services, stats }) {
-  const [activeStation, setActiveStation] = useState(null)
+function getInitials(name) {
+  return String(name || 'U')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('') || 'U'
+}
+
+export default function HeroFactory({ services = [], stats = null, onRefreshStats }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [activeModal, setActiveModal] = useState(null) // 'track' | 'complaint' | 'profile' | 'book' | 'register' | null
+  const [trackOrderCode, setTrackOrderCode] = useState('')
   const [scrolled, setScrolled] = useState(false)
   const [hoveredBar, setHoveredBar] = useState(null)
 
-  // Complaint form state (ER: ACCOUNT_DELETION_REQUEST / Support, CUSTOMER, LAUNDRY_ORDER, RESIDENCE)
-  const [complaintForm, setComplaintForm] = useState({
-    orderCode: '482019',
-    bagId: 'BAG-8842',
-    residenceName: 'Hall of Residence 3 (Block B, Room 304)',
-    issueType: 'Wash Quality / Stains not removed',
-    description: '',
-  })
+  // Live multi-user session state (customer or staff)
+  const [profileData, setProfileData] = useState(null)
+  const [homeData, setHomeData] = useState(null)
+  const [staffSession, setStaffSession] = useState(null) // { name, role, email }
+  const [profileLoading, setProfileLoading] = useState(false)
+  const [accountTab, setAccountTab] = useState('orders') // 'orders' | 'inbox' | 'settings'
+  const [loginMode, setLoginMode] = useState('customer') // 'customer' | 'staff'
+  const [loginForm, setLoginForm] = useState({ email: '', password: '' })
+  const [loginSubmitting, setLoginSubmitting] = useState(false)
+  const [loginError, setLoginError] = useState(null)
+
+  // Customer portal live data
+  const [myOrders, setMyOrders] = useState([])
+  const [orderFilter, setOrderFilter] = useState({ status: '', q: '' })
+  const [myNotifications, setMyNotifications] = useState([])
+  const [myComplaints, setMyComplaints] = useState([])
+  const [editProfileForm, setEditProfileForm] = useState({ name: '', phone: '', campusName: '', residenceName: '' })
+  const [profileSaveMsg, setProfileSaveMsg] = useState(null)
+  const [profileSaveErr, setProfileSaveErr] = useState(null)
+  const [profileSaving, setProfileSaving] = useState(false)
+
+  // Staff counter desk live data
+  const [staffTab, setStaffTab] = useState('queue') // 'queue' | 'complaints'
+  const [staffOrders, setStaffOrders] = useState([])
+  const [staffOrderFilter, setStaffOrderFilter] = useState({ status: '', q: '' })
+  const [staffComplaints, setStaffComplaints] = useState([])
+  const [staffActionError, setStaffActionError] = useState(null)
+
+  // Catalogue state loaded from backend /api/meta/*
+  const [itemsCatalog, setItemsCatalog] = useState([])
+  const [plansCatalog, setPlansCatalog] = useState(DEFAULT_PLANS)
+
+  // Complaint form state (no prefilled dropdown values)
+  const [complaintForm, setComplaintForm] = useState(EMPTY_COMPLAINT_FORM)
   const [complaintSubmitting, setComplaintSubmitting] = useState(false)
   const [complaintSuccess, setComplaintSuccess] = useState(null)
   const [complaintError, setComplaintError] = useState(null)
 
-  // Book a drop-off form state (ER: LAUNDRY_ORDER, ORDER_ITEM, SERVICE, ITEM, CUSTOMER_SUBSCRIPTION, DELIVERY)
-  const [bookForm, setBookForm] = useState({
-    serviceId: 1, // Wash & Fold
-    bagId: 'BAG-8842',
-    itemCategory: 'Daily Casuals & Tops',
-    quantity: 8,
-    paymentMode: 'subscription', // 'subscription' (1 cycle deduction) or 'direct' (pay per item)
-    deliveryType: 'Hostel Counter Desk',
-    timeSlot: 'Today 5:00 PM – 7:00 PM',
-    roomNumber: 'Hall of Residence 3 (Block B, Room 304)',
-    notes: '',
-  })
+  // Book a drop-off form state (no prefilled menu selections)
+  const [bookForm, setBookForm] = useState(EMPTY_BOOK_FORM)
   const [bookSubmitting, setBookSubmitting] = useState(false)
   const [bookSuccess, setBookSuccess] = useState(null)
   const [bookError, setBookError] = useState(null)
 
-  // Register form state (ER: CUSTOMER, RESIDENCE, CAMPUS, SUBSCRIPTION_PLAN)
-  const [registerForm, setRegisterForm] = useState({
-    name: 'Heramb Sharma',
-    rollNumber: '2025BTECH041',
-    phone: '+91 98765 43210',
-    email: '',
-    campusName: 'Main Campus',
-    residenceName: 'Boys Hostel 1',
-    planId: 'Student — 30 cycles per year',
-  })
+  // Register form state (University Email only, no prefilled dropdowns)
+  const [registerForm, setRegisterForm] = useState(EMPTY_REGISTER_FORM)
   const [registerSubmitting, setRegisterSubmitting] = useState(false)
   const [registerSuccess, setRegisterSuccess] = useState(null)
   const [registerError, setRegisterError] = useState(null)
 
   const heroRef = useRef(null)
   const heroInView = useInView(heroRef, { once: true, margin: '-60px 0px' })
+
+  const loadCustomerPortalData = useCallback(async (filters = { status: '', q: '' }) => {
+    try {
+      const [ordData, notifData, compData] = await Promise.all([
+        fetchMyOrders(filters).catch(() => ({ orders: [] })),
+        fetchMyNotifications().catch(() => []),
+        fetchMyComplaints().catch(() => []),
+      ])
+      setMyOrders(Array.isArray(ordData?.orders) ? ordData.orders : [])
+      setMyNotifications(Array.isArray(notifData) ? notifData : [])
+      setMyComplaints(Array.isArray(compData) ? compData : [])
+    } catch {
+      // ignore background list error
+    }
+  }, [])
+
+  const loadStaffPortalData = useCallback(async (filters = { status: '', q: '' }) => {
+    setStaffActionError(null)
+    try {
+      const [ordersData, compData] = await Promise.all([
+        fetchAdminOrders(filters),
+        fetchAdminComplaints().catch(() => []),
+      ])
+      setStaffOrders(Array.isArray(ordersData?.orders) ? ordersData.orders : [])
+      setStaffComplaints(Array.isArray(compData) ? compData : [])
+    } catch (err) {
+      if (err.status === 401 || err.status === 403) {
+        setAuthToken(null)
+        setStaffSession(null)
+        if (typeof localStorage !== 'undefined') localStorage.removeItem('hydrawash_staff')
+      } else {
+        setStaffActionError(err.message || 'Could not load counter queue.')
+      }
+    }
+  }, [])
+
+  const loadSession = useCallback(async () => {
+    const token = getAuthToken()
+    const role = getAuthRole()
+    if (!token) {
+      setProfileData(null)
+      setHomeData(null)
+      setStaffSession(null)
+      setMyOrders([])
+      setMyNotifications([])
+      setMyComplaints([])
+      setStaffOrders([])
+      setStaffComplaints([])
+      return
+    }
+
+    if (role === 'staff') {
+      setProfileData(null)
+      setHomeData(null)
+      let savedStaff = null
+      try {
+        savedStaff = typeof localStorage !== 'undefined'
+          ? JSON.parse(localStorage.getItem('hydrawash_staff') || 'null')
+          : null
+      } catch {
+        savedStaff = null
+      }
+      setStaffSession(savedStaff || { name: 'Counter Staff', role: 'Staff' })
+      setProfileLoading(true)
+      try {
+        await loadStaffPortalData(staffOrderFilter)
+      } finally {
+        setProfileLoading(false)
+      }
+      return
+    }
+
+    setStaffSession(null)
+    setProfileLoading(true)
+    try {
+      const [me, home] = await Promise.all([fetchMe(), fetchMyHome()])
+      setProfileData(me)
+      setHomeData(home)
+      setEditProfileForm({
+        name: me?.name || '',
+        phone: me?.phone || '',
+        campusName: me?.campus || '',
+        residenceName: me?.residence || '',
+      })
+      setBookForm((prev) => ({ ...prev, bagId: me?.bag_id || '' }))
+      setComplaintForm((prev) => ({ ...prev, bagId: me?.bag_id || '' }))
+      await loadCustomerPortalData(orderFilter)
+    } catch (err) {
+      if (err.status === 401) {
+        setAuthToken(null)
+      }
+      setProfileData(null)
+      setHomeData(null)
+    } finally {
+      setProfileLoading(false)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadCustomerPortalData, loadStaffPortalData])
+
+  useEffect(() => {
+    loadSession()
+    fetchMetaItems()
+      .then((rows) => {
+        if (Array.isArray(rows) && rows.length) {
+          setItemsCatalog(rows)
+        }
+      })
+      .catch(() => {})
+
+    fetchMetaPlans()
+      .then((rows) => {
+        if (Array.isArray(rows) && rows.length) {
+          const uiPlans = rows.filter((p) => /student|staff/i.test(p.plan_name))
+          if (uiPlans.length) {
+            setPlansCatalog(uiPlans)
+          }
+        }
+      })
+      .catch(() => {})
+
+    const onStorageSync = (e) => {
+      if (e.key === 'hydrawash_token' || e.key === 'hydrawash_role' || e.key === null) {
+        loadSession()
+      }
+    }
+    window.addEventListener('storage', onStorageSync)
+    return () => window.removeEventListener('storage', onStorageSync)
+  }, [loadSession])
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 20)
@@ -112,7 +336,6 @@ export default function HeroFactory({ services, stats }) {
   }, [])
 
   useEffect(() => {
-    // Expose programmatic modal opener for direct access
     if (typeof window !== 'undefined') {
       window.openHydraModal = (modalName) => {
         if (['track', 'complaint', 'profile', 'book', 'register'].includes(modalName)) {
@@ -122,11 +345,8 @@ export default function HeroFactory({ services, stats }) {
     }
 
     const handleGlobalClick = (e) => {
-      // Find closest link, button, or data-modal trigger
       const target = e.target.closest('a, button, [data-modal]')
       if (!target) return
-
-      // CRITICAL: If click originated inside an active modal dialog, do NOT intercept!
       if (target.closest('[role="dialog"]')) return
 
       const modalAttr = target.getAttribute('data-modal') || target.closest('[data-modal]')?.getAttribute('data-modal')
@@ -141,92 +361,39 @@ export default function HeroFactory({ services, stats }) {
       const text = (target.innerText || target.textContent || '').toLowerCase().trim()
       const ariaLabel = (target.getAttribute('aria-label') || '').toLowerCase().trim()
 
-      if (
-        href === '#tracking' ||
-        href.includes('#tracking') ||
-        text.includes('track id') ||
-        text.includes('track load') ||
-        text.includes('real-time tracker') ||
-        ariaLabel.includes('track')
-      ) {
+      if (href.includes('#tracking') || text.includes('track id') || text.includes('track load') || text.includes('track order') || ariaLabel.includes('track')) {
         e.preventDefault()
         e.stopPropagation()
         setActiveModal('track')
-        return
-      }
-
-      if (
-        href === '#complaint' ||
-        href.includes('#complaint') ||
-        text === 'complaint' ||
-        text.includes('file a complaint') ||
-        ariaLabel.includes('complaint')
-      ) {
+      } else if (href.includes('#complaint') || text === 'complaint' || text.includes('file a complaint') || ariaLabel.includes('complaint')) {
         e.preventDefault()
         e.stopPropagation()
         setActiveModal('complaint')
-        return
-      }
-
-      if (
-        href === '/profile' ||
-        href === '#profile' ||
-        href.includes('#profile') ||
-        text === 'profile' ||
-        text.includes('resident profile') ||
-        ariaLabel.includes('profile')
-      ) {
+      } else if (href === '/profile' || href.includes('#profile') || text === 'profile' || text.includes('resident profile') || ariaLabel.includes('profile')) {
         e.preventDefault()
         e.stopPropagation()
         setActiveModal('profile')
-        return
-      }
-
-      if (
-        href === '/orders/new' ||
-        href === '#book' ||
-        href.includes('#book') ||
-        text.includes('book a drop-off') ||
-        text.includes('book pickup') ||
-        text.includes('book a pickup') ||
-        ariaLabel.includes('book')
-      ) {
+      } else if (href === '/orders/new' || href.includes('#book') || text.includes('book a drop-off') || text.includes('book pickup') || ariaLabel.includes('book')) {
         e.preventDefault()
         e.stopPropagation()
         setActiveModal('book')
-        return
-      }
-
-      if (
-        href === '/register' ||
-        href === '#register' ||
-        href.includes('#register') ||
-        text === 'register' ||
-        text.includes('register student') ||
-        text.includes('create student account') ||
-        ariaLabel.includes('register')
-      ) {
+      } else if (href === '/register' || href.includes('#register') || text === 'register' || text.includes('register student') || ariaLabel.includes('register')) {
         e.preventDefault()
         e.stopPropagation()
         setActiveModal('register')
-        return
       }
     }
 
-    document.addEventListener('click', handleGlobalClick, true) // capture phase
+    document.addEventListener('click', handleGlobalClick, true)
     return () => {
       document.removeEventListener('click', handleGlobalClick, true)
-      if (typeof window !== 'undefined') {
-        delete window.openHydraModal
-      }
+      if (typeof window !== 'undefined') delete window.openHydraModal
     }
   }, [])
 
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        setActiveModal(null)
-      }
+      if (e.key === 'Escape') closeModal()
     }
     if (activeModal) {
       window.addEventListener('keydown', onKeyDown)
@@ -240,141 +407,283 @@ export default function HeroFactory({ services, stats }) {
     }
   }, [activeModal])
 
+  function resetAllUserForms() {
+    setBookForm(EMPTY_BOOK_FORM)
+    setComplaintForm(EMPTY_COMPLAINT_FORM)
+    setTrackOrderCode('')
+    setBookSuccess(null)
+    setBookError(null)
+    setComplaintSuccess(null)
+    setComplaintError(null)
+    setProfileSaveMsg(null)
+    setProfileSaveErr(null)
+    setOrderFilter({ status: '', q: '' })
+    setAccountTab('orders')
+  }
+
+  async function handleLoginSubmit(e) {
+    e.preventDefault()
+    setLoginError(null)
+    setLoginSubmitting(true)
+    try {
+      if (loginMode === 'staff') {
+        const data = await loginStaff({
+          email: loginForm.email.trim(),
+          password: loginForm.password,
+        })
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('hydrawash_staff', JSON.stringify({
+            name: data.name,
+            role: data.role,
+            email: loginForm.email.trim(),
+          }))
+        }
+        setAuthToken(data.token, 'staff')
+        resetAllUserForms()
+        setLoginForm({ email: '', password: '' })
+        await loadSession()
+      } else {
+        const data = await loginStudent({
+          email: loginForm.email.trim(),
+          password: loginForm.password,
+        })
+        if (typeof localStorage !== 'undefined') {
+          localStorage.removeItem('hydrawash_staff')
+        }
+        setAuthToken(data.token, 'customer')
+        resetAllUserForms()
+        setLoginForm({ email: '', password: '' })
+        await loadSession()
+      }
+    } catch (err) {
+      setLoginError(err.message || 'Invalid email or password.')
+    } finally {
+      setLoginSubmitting(false)
+    }
+  }
+
+  function handleLogout() {
+    setAuthToken(null)
+    if (typeof localStorage !== 'undefined') localStorage.removeItem('hydrawash_staff')
+    setProfileData(null)
+    setHomeData(null)
+    setStaffSession(null)
+    setMyOrders([])
+    setMyNotifications([])
+    setMyComplaints([])
+    setStaffOrders([])
+    setStaffComplaints([])
+    resetAllUserForms()
+    setLoginForm({ email: '', password: '' })
+    setLoginError(null)
+  }
+
+  function handleAddToBasket() {
+    setBookError(null)
+    const serviceIdNum = Number(bookForm.serviceId)
+    const itemIdNum = Number(bookForm.itemId)
+    const qtyNum = Number(bookForm.quantity)
+
+    if (!serviceIdNum) {
+      setBookError('Please select a Care Service first.')
+      return
+    }
+    if (!itemIdNum) {
+      setBookError('Please select a Garment Item.')
+      return
+    }
+    if (!Number.isInteger(qtyNum) || qtyNum < 1 || qtyNum > 100) {
+      setBookError('Please enter a valid quantity (1–100).')
+      return
+    }
+
+    const svcObj = services?.find((s) => Number(s.service_id) === serviceIdNum)
+    const itemObj = itemsCatalog.find((i) => Number(i.item_id) === itemIdNum)
+
+    setBookForm((prev) => {
+      const idx = prev.basket.findIndex((b) => b.item_id === itemIdNum && b.service_id === serviceIdNum)
+      let nextBasket
+      if (idx >= 0) {
+        nextBasket = prev.basket.map((b, i) => (i === idx ? { ...b, quantity: b.quantity + qtyNum } : b))
+      } else {
+        nextBasket = [
+          ...prev.basket,
+          {
+            item_id: itemIdNum,
+            service_id: serviceIdNum,
+            quantity: qtyNum,
+            item_name: itemObj?.item_name || `Item #${itemIdNum}`,
+            service_name: svcObj?.service_name || `Service #${serviceIdNum}`,
+          },
+        ]
+      }
+      return { ...prev, itemId: '', quantity: '', basket: nextBasket }
+    })
+  }
+
+  function handleRemoveBasketItem(idx) {
+    setBookForm((prev) => ({
+      ...prev,
+      basket: prev.basket.filter((_, i) => i !== idx),
+    }))
+  }
+
   async function handleBookSubmit(e) {
     e.preventDefault()
     setBookError(null)
+
+    const targetBagId = (profileData?.bag_id || bookForm.bagId || '').trim().toUpperCase()
+    if (!targetBagId) {
+      setBookError('Please enter your registered Bag ID or sign in first.')
+      return
+    }
+
+    // Build items array from basket + any filled active row
+    let submitItems = bookForm.basket.map((b) => ({
+      item_id: b.item_id,
+      service_id: b.service_id,
+      quantity: b.quantity,
+      item_name: b.item_name,
+      service_name: b.service_name,
+    }))
+
+    const hasPartialSelection = Boolean(bookForm.itemId || bookForm.quantity)
+    if (submitItems.length === 0 || hasPartialSelection) {
+      const sId = Number(bookForm.serviceId)
+      const iId = Number(bookForm.itemId)
+      const qty = Number(bookForm.quantity)
+      if (!sId) {
+        setBookError('Please select a Care Service.')
+        return
+      }
+      if (!iId) {
+        setBookError('Please select a Garment Item.')
+        return
+      }
+      if (!Number.isInteger(qty) || qty < 1 || qty > 100) {
+        setBookError('Please enter a valid quantity (1–100).')
+        return
+      }
+      const svcObj = services?.find((s) => Number(s.service_id) === sId)
+      const itemObj = itemsCatalog.find((i) => Number(i.item_id) === iId)
+      submitItems.push({
+        item_id: iId,
+        service_id: sId,
+        quantity: qty,
+        item_name: itemObj?.item_name || 'Garments',
+        service_name: svcObj?.service_name || 'Selected Care',
+      })
+    }
+
+    if (!bookForm.deliveryType) {
+      setBookError('Please select a delivery option.')
+      return
+    }
+    if (!bookForm.paymentMode) {
+      setBookError('Please select a payment mode.')
+      return
+    }
+
     setBookSubmitting(true)
-
-    // Generate ER-compliant 6-digit order code (e.g. 482019)
-    const generatedOrderCode = String(Math.floor(100000 + Math.random() * 900000))
-    const selectedService = services?.find((s) => s.service_id === Number(bookForm.serviceId)) || { service_name: 'Wash & Fold', price: 49 }
-    const unitPrice = typeof selectedService.price === 'string'
-      ? parseFloat(selectedService.price.replace(/[^\d.]/g, '')) || 49
-      : Number(selectedService.price) || 49
-
-    const isSub = bookForm.paymentMode === 'subscription'
-    const totalCost = isSub ? 0 : (Number(bookForm.quantity) || 1) * unitPrice
-
     try {
-      const res = await fetch('/api/book', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          order_code: generatedOrderCode,
-          bag_id: bookForm.bagId,
-          delivery_type: bookForm.deliveryType,
-          payment_mode: bookForm.paymentMode,
-          notes: bookForm.notes,
-          items: [
-            {
-              service_id: Number(bookForm.serviceId),
-              item_name: `${selectedService.service_name} (${bookForm.itemCategory})`,
-              category: bookForm.itemCategory,
-              quantity: Number(bookForm.quantity) || 1,
-              unit_price: unitPrice,
-            },
-          ],
-        }),
+      const data = await bookDropoff({
+        bag_id: targetBagId,
+        delivery_type: bookForm.deliveryType,
+        payment_mode: bookForm.paymentMode,
+        notes: bookForm.notes.trim(),
+        items: submitItems.map(({ item_id, service_id, quantity }) => ({ item_id, service_id, quantity })),
       })
-      const data = await res.json().catch(() => null)
+
+      const cycleLabel = bookForm.paymentMode === 'subscription'
+        ? (data.wash_cycles === null
+          ? `${data.plan_name || 'Staff Plan'} · Unlimited`
+          : `1 Cycle Used (${data.cycles_left ?? '—'} left)`)
+        : `₹${data.total_amount ?? 0} (Counter / UPI)`
+
       setBookSuccess({
-        orderCode: data?.order_code || generatedOrderCode,
-        orderId: data?.order_id || generatedOrderCode,
-        bagId: bookForm.bagId,
-        serviceName: selectedService.service_name,
-        itemCategory: bookForm.itemCategory,
-        quantity: Number(bookForm.quantity) || 1,
-        deliveryType: bookForm.deliveryType,
-        deliveryDate: 'Tomorrow, 6:00 PM (Guaranteed 24h)',
-        paymentMode: isSub ? '1 Cycle Deducted (5 Cycles Remaining)' : `₹${totalCost} (Pay at Counter / UPI)`,
-        totalCost,
+        orderCode: data.order_code,
+        orderId: data.order_id,
+        bagId: data.bag_id,
+        status: data.status,
+        serviceName: submitItems.length === 1 ? submitItems[0].service_name : `${submitItems.length} care selections`,
+        itemName: submitItems.map((x) => `${x.quantity}× ${x.item_name}`).join(', '),
+        totalCount: data.total_count,
+        deliveryType: data.delivery_type,
+        paymentLabel: cycleLabel,
       })
-    } catch {
-      setBookSuccess({
-        orderCode: generatedOrderCode,
-        orderId: generatedOrderCode,
-        bagId: bookForm.bagId,
-        serviceName: selectedService.service_name,
-        itemCategory: bookForm.itemCategory,
-        quantity: Number(bookForm.quantity) || 1,
-        deliveryType: bookForm.deliveryType,
-        deliveryDate: 'Tomorrow, 6:00 PM (Guaranteed 24h)',
-        paymentMode: isSub ? '1 Cycle Deducted (5 Cycles Remaining)' : `₹${totalCost} (Pay at Counter / UPI)`,
-        totalCost,
+
+      setBookForm({
+        ...EMPTY_BOOK_FORM,
+        bagId: profileData?.bag_id || '',
       })
+
+      await loadSession()
+      onRefreshStats?.()
+    } catch (err) {
+      setBookError(err.message || 'Could not place drop-off order.')
     } finally {
       setBookSubmitting(false)
     }
   }
 
   async function handleRegisterSubmit(e) {
-    if (e?.preventDefault) e.preventDefault()
-
+    e.preventDefault()
     const candidateName = registerForm.name.trim()
     const candidateEmail = registerForm.email.trim().toLowerCase()
     const candidatePhone = registerForm.phone.trim()
+    const candidatePassword = registerForm.password
+    const candidateCampus = registerForm.campusName.trim()
     const candidateResidence = registerForm.residenceName.trim()
+    const candidatePlan = registerForm.planId.trim()
 
-    if (!candidateName || !candidateEmail || !candidatePhone || !candidateResidence) {
-      setRegisterError('Please fill in all required fields.')
+    if (!candidateName || !candidateEmail || !candidatePhone || !candidatePassword || !candidateCampus || !candidateResidence || !candidatePlan) {
+      setRegisterError('Please fill in and select all required fields.')
       return
     }
     if (!isUniversityEmail(candidateEmail)) {
       setRegisterError('Use an official university email (e.g. .edu or .ac.in).')
       return
     }
+    if (candidatePassword.length < 8) {
+      setRegisterError('Password must be at least 8 characters.')
+      return
+    }
 
     setRegisterError(null)
     setRegisterSubmitting(true)
-
-    const randomBagId = `BAG-${Math.floor(1000 + Math.random() * 9000)}`
-    const randomCustId = `CUST-${Math.floor(1000 + Math.random() * 9000)}`
-
     try {
-      const res = await fetch('/api/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: candidateName,
-          email: candidateEmail,
-          phone: candidatePhone,
-          roll_number: registerForm.rollNumber.trim(),
-          campus_name: registerForm.campusName,
-          residence_name: candidateResidence,
-          address: candidateResidence,
-          bag_id: randomBagId,
-          plan: registerForm.planId,
-          auth_provider: 'University Email',
-        }),
+      const data = await registerStudent({
+        name: candidateName,
+        email: candidateEmail,
+        phone: candidatePhone,
+        password: candidatePassword,
+        roll_number: registerForm.rollNumber.trim(),
+        campus_name: candidateCampus,
+        residence_name: candidateResidence,
+        plan: candidatePlan,
       })
-      const data = await res.json().catch(() => null)
-      if (!res.ok) {
-        setRegisterError(data?.error || 'Could not complete registration. Please check your university email and try again.')
-        return
+
+      if (data.token) {
+        if (typeof localStorage !== 'undefined') localStorage.removeItem('hydrawash_staff')
+        setAuthToken(data.token, 'customer')
       }
+
+      resetAllUserForms()
       setRegisterSuccess({
-        customerId: data?.customer_id || randomCustId,
-        bagId: data?.bag_id || randomBagId,
-        name: candidateName,
-        email: candidateEmail,
-        authProvider: 'University Email',
-        campus: registerForm.campusName,
-        residence: candidateResidence,
-        plan: registerForm.planId,
-        accountStatus: 'Active · University Verified',
+        customerId: data.customer_id,
+        bagId: data.bag_id,
+        name: data.name,
+        email: data.email,
+        campus: data.campus,
+        residence: data.residence,
+        plan: data.plan || candidatePlan,
       })
-    } catch {
-      setRegisterSuccess({
-        customerId: randomCustId,
-        bagId: randomBagId,
-        name: candidateName,
-        email: candidateEmail,
-        authProvider: 'University Email',
-        campus: registerForm.campusName,
-        residence: candidateResidence,
-        plan: registerForm.planId,
-        accountStatus: 'Active · University Verified',
-      })
+      setRegisterForm(EMPTY_REGISTER_FORM)
+
+      await loadSession()
+      onRefreshStats?.()
+    } catch (err) {
+      setRegisterError(err.message || 'Could not complete registration.')
     } finally {
       setRegisterSubmitting(false)
     }
@@ -382,69 +691,113 @@ export default function HeroFactory({ services, stats }) {
 
   async function handleComplaintSubmit(e) {
     e.preventDefault()
-    if (!complaintForm.description.trim()) {
-      setComplaintError('Please provide details describing your garment issue.')
+    if (!complaintForm.residenceName || !complaintForm.issueType || !complaintForm.description.trim()) {
+      setComplaintError('Please select residence, issue reason, and describe your issue.')
       return
     }
     setComplaintError(null)
     setComplaintSubmitting(true)
 
-    const randomTicket = `REQ-${Math.floor(10000 + Math.random() * 90000)}`
-
     try {
-      const res = await fetch('/api/complaints', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          order_code: complaintForm.orderCode,
-          bag_id: complaintForm.bagId,
-          residence_name: complaintForm.residenceName,
-          issue_type: complaintForm.issueType,
-          description: complaintForm.description,
-        }),
+      const data = await fileComplaint({
+        order_code: complaintForm.orderCode.trim(),
+        bag_id: (profileData?.bag_id || complaintForm.bagId || '').trim(),
+        residence_name: complaintForm.residenceName,
+        issue_type: complaintForm.issueType,
+        description: complaintForm.description.trim(),
       })
-      const data = await res.json().catch(() => null)
+
       setComplaintSuccess({
-        ticketId: data?.ticket_id || randomTicket,
-        orderCode: complaintForm.orderCode,
-        bagId: complaintForm.bagId,
-        residence: complaintForm.residenceName,
-        processedBy: 'Hostel Ops Counter Staff #2',
-        status: 'Pending Review',
-        message: data?.message || 'Complaint logged into HydraWash database. Our counter supervisor will inspect your garments within 6 hours.',
+        ticketId: data.ticket_id,
+        orderCode: data.order_code,
+        status: data.status || 'Pending',
+        message: data.message,
       })
-    } catch {
-      setComplaintSuccess({
-        ticketId: randomTicket,
-        orderCode: complaintForm.orderCode,
-        bagId: complaintForm.bagId,
-        residence: complaintForm.residenceName,
-        processedBy: 'Hostel Ops Counter Staff #2',
-        status: 'Pending Review',
-        message: 'Complaint ticket created. Show this reference at your Hostel Laundry Counter if inspection is urgent.',
+
+      setComplaintForm({
+        ...EMPTY_COMPLAINT_FORM,
+        bagId: profileData?.bag_id || '',
       })
+
+      if (profileData) {
+        await loadCustomerPortalData(orderFilter)
+      }
+    } catch (err) {
+      setComplaintError(err.message || 'Could not log complaint to database.')
     } finally {
       setComplaintSubmitting(false)
     }
   }
 
-  function handleFocusStation(stationId) {
-    setActiveStation(stationId)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-    if (window.__machine?.focusStation) {
-      window.__machine.focusStation(stationId)
+  async function handleSaveProfileSettings(e) {
+    e.preventDefault()
+    setProfileSaveErr(null)
+    setProfileSaveMsg(null)
+    if (!editProfileForm.name.trim() || !editProfileForm.phone.trim() || !editProfileForm.campusName || !editProfileForm.residenceName) {
+      setProfileSaveErr('Name, phone, campus, and residence are required.')
+      return
+    }
+    setProfileSaving(true)
+    try {
+      await updateMyProfile({
+        name: editProfileForm.name.trim(),
+        phone: editProfileForm.phone.trim(),
+        campus_name: editProfileForm.campusName,
+        residence_name: editProfileForm.residenceName,
+      })
+      await loadSession()
+      setProfileSaveMsg('Profile details saved.')
+    } catch (err) {
+      setProfileSaveErr(err.message || 'Could not update profile.')
+    } finally {
+      setProfileSaving(false)
     }
   }
 
-  function handleResetCamera() {
-    setActiveStation(null)
-    if (window.__machine?.setCamera) {
-      window.__machine.setCamera('overview')
+  async function handleStaffOrderAdvance(orderCode, nextStatus) {
+    setStaffActionError(null)
+    let note
+    if (nextStatus === 'Reverted') {
+      note = window.prompt(`Reason for reverting Order #${orderCode}:`)
+      if (!note || !note.trim()) return
+    }
+    try {
+      await updateAdminOrderStatus(orderCode, { status: nextStatus, note: note?.trim() })
+      await loadStaffPortalData(staffOrderFilter)
+      onRefreshStats?.()
+    } catch (err) {
+      setStaffActionError(err.message || 'Failed to update order status.')
     }
   }
 
-  const weeklyVolume = [45, 68, 52, 85, 78, 92, 60]
-  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+  async function handleStaffComplaintStatus(complaintId, status) {
+    setStaffActionError(null)
+    try {
+      await updateAdminComplaintStatus(complaintId, { status })
+      await loadStaffPortalData(staffOrderFilter)
+    } catch (err) {
+      setStaffActionError(err.message || 'Failed to update complaint status.')
+    }
+  }
+
+  function closeModal() {
+    setActiveModal(null)
+    setTrackOrderCode('')
+    setBookSuccess(null)
+    setBookError(null)
+    setRegisterSuccess(null)
+    setRegisterError(null)
+    setComplaintSuccess(null)
+    setComplaintError(null)
+    setLoginError(null)
+    setProfileSaveMsg(null)
+    setProfileSaveErr(null)
+    setStaffActionError(null)
+  }
+
+  const activeBatches = stats?.active_batches || []
+  const dailyThroughput = stats?.daily_throughput || []
+  const maxDailyItems = Math.max(1, ...dailyThroughput.map((d) => Number(d.items_received || 0)))
 
   return (
     <div
@@ -453,12 +806,7 @@ export default function HeroFactory({ services, stats }) {
     >
       {/* ── Fixed 3D Machine Layer in Hero Viewport ──────────────────────── */}
       <div className="absolute top-0 left-0 right-0 h-screen z-0 pointer-events-auto bg-black">
-        <AgenticFactory3D
-          embed={true}
-          height="100vh"
-          onStation={(id) => setActiveStation(id)}
-        />
-        {/* Seamless Soft Gradient Blend into Landing Page Content */}
+        <AgenticFactory3D embed={true} height="100vh" />
         <div className="absolute bottom-0 left-0 right-0 h-44 bg-gradient-to-b from-transparent via-black/80 to-black pointer-events-none z-10" />
       </div>
 
@@ -474,7 +822,6 @@ export default function HeroFactory({ services, stats }) {
             scrolled ? 'shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)]' : ''
           }`}
         >
-          {/* Logo */}
           <div className="flex items-center gap-3">
             <a href="#" className="flex items-center group" aria-label="HydraWash Home">
               <img
@@ -483,28 +830,24 @@ export default function HeroFactory({ services, stats }) {
                 className="h-9 sm:h-10 md:h-11 w-auto object-contain transition-transform duration-300 group-hover:scale-105 drop-shadow-[0_0_14px_rgba(255,122,26,0.35)]"
               />
             </a>
-            
-            {/* Live Facility Pulse Pill */}
+
             <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F4F1EA]/5 border border-[#F4F1EA]/10 text-[10px] font-mono uppercase tracking-wider text-[#DCD2C4]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#FF7A1A] shadow-[0_0_8px_#FF7A1A] animate-pulse" />
-              <span>Live · 24/7</span>
+              <span className={`w-1.5 h-1.5 rounded-full ${stats ? 'bg-[#22C55E] shadow-[0_0_8px_#22C55E]' : 'bg-[#FF7A1A]'} animate-pulse`} />
+              <span>{stats ? 'DB Online' : 'Connecting'}</span>
             </div>
           </div>
 
-          {/* Centered Liquid Nav Links */}
           <nav className="hidden md:flex items-center gap-1 p-1 rounded-full bg-black/40 border border-[#F4F1EA]/5">
             {[
-              {
-                id: 'complaint',
-                label: 'Complaint',
-              },
-              {
-                id: 'track',
-                label: 'Track ID',
-              },
+              { id: 'complaint', label: 'Complaint' },
+              { id: 'track', label: 'Track ID' },
               {
                 id: 'profile',
-                label: 'Profile',
+                label: profileData
+                  ? profileData.name.split(' ')[0]
+                  : staffSession
+                    ? 'Staff Desk'
+                    : 'Sign In',
               },
             ].map((item) => (
               <button
@@ -512,32 +855,45 @@ export default function HeroFactory({ services, stats }) {
                 type="button"
                 data-modal={item.id}
                 onClick={() => setActiveModal(item.id)}
-                className="px-3.5 sm:px-4 py-1.5 rounded-full text-xs lg:text-sm font-medium text-[#DCD2C4] hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 transition-all duration-200 cursor-pointer"
+                className="relative px-3.5 sm:px-4 py-1.5 rounded-full text-xs lg:text-sm font-medium text-[#DCD2C4] hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 transition-all duration-200 cursor-pointer flex items-center gap-1.5"
               >
                 <RandomLetterSwap
                   label={item.label}
                   staggerDuration={0.025}
-                  transition={{ duration: 0.6, type: "spring" }}
+                  transition={{ duration: 0.6, type: 'spring' }}
                 />
+                {item.id === 'profile' && myNotifications.some((n) => !n.is_read) && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#FF7A1A]" aria-label="Unread notifications" />
+                )}
               </button>
             ))}
           </nav>
 
-          {/* Right Action Buttons */}
           <div className="hidden md:flex items-center gap-2.5">
-            {/* Register Secondary CTA */}
-            <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
-              <button
-                type="button"
-                data-modal="register"
-                onClick={() => setActiveModal('register')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs lg:text-sm font-medium hover:border-[#FF7A1A]/60 hover:text-[#FF7A1A] hover:bg-[#FF7A1A]/10 transition-all cursor-pointer"
-              >
-                <span>Register</span>
-              </button>
-            </motion.div>
+            {profileData || staffSession ? (
+              <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#DCD2C4] text-xs lg:text-sm font-medium hover:border-red-500/50 hover:text-red-400 hover:bg-red-500/10 transition-all cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </motion.div>
+            ) : (
+              <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
+                <button
+                  type="button"
+                  data-modal="register"
+                  onClick={() => setActiveModal('register')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs lg:text-sm font-medium hover:border-[#FF7A1A]/60 hover:text-[#FF7A1A] hover:bg-[#FF7A1A]/10 transition-all cursor-pointer"
+                >
+                  <span>Register</span>
+                </button>
+              </motion.div>
+            )}
 
-            {/* Book Pickup Primary CTA */}
             <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
               <button
                 type="button"
@@ -551,7 +907,6 @@ export default function HeroFactory({ services, stats }) {
             </motion.div>
           </div>
 
-          {/* Mobile Menu Button */}
           <button
             onClick={() => setMenuOpen(!menuOpen)}
             className="p-2 rounded-full text-[#F4F1EA]/80 hover:bg-[#F4F1EA]/10 md:hidden transition-colors"
@@ -561,7 +916,6 @@ export default function HeroFactory({ services, stats }) {
           </button>
         </header>
 
-        {/* Mobile Liquid Glass Dropdown Drawer */}
         <AnimatePresence>
           {menuOpen && (
             <motion.div
@@ -571,15 +925,11 @@ export default function HeroFactory({ services, stats }) {
               exit={{ opacity: 0, y: -10, scale: 0.98 }}
               transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
             >
-              <div className="flex items-center justify-between pb-3 border-b border-[#F4F1EA]/10">
-                <img src="/logo.png" alt="HydraWash" className="h-8 w-auto object-contain" />
-                <span className="text-[10px] font-mono text-[#DCD2C4]/60 uppercase tracking-widest">Next-Gen Laundry</span>
-              </div>
               <div className="flex flex-col space-y-2 font-medium text-sm">
                 <button
                   type="button"
                   data-modal="complaint"
-                  onClick={() => { setMenuOpen(false); setActiveModal('complaint'); }}
+                  onClick={() => { setMenuOpen(false); setActiveModal('complaint') }}
                   className="w-full text-left px-3 py-2 rounded-xl text-[#DCD2C4] hover:text-[#FF7A1A] hover:bg-[#F4F1EA]/10 transition-colors cursor-pointer"
                 >
                   Complaint
@@ -587,7 +937,7 @@ export default function HeroFactory({ services, stats }) {
                 <button
                   type="button"
                   data-modal="track"
-                  onClick={() => { setMenuOpen(false); setActiveModal('track'); }}
+                  onClick={() => { setMenuOpen(false); setActiveModal('track') }}
                   className="w-full text-left px-3 py-2 rounded-xl text-[#DCD2C4] hover:text-[#FF7A1A] hover:bg-[#F4F1EA]/10 transition-colors cursor-pointer"
                 >
                   Track ID
@@ -595,27 +945,37 @@ export default function HeroFactory({ services, stats }) {
                 <button
                   type="button"
                   data-modal="profile"
-                  onClick={() => { setMenuOpen(false); setActiveModal('profile'); }}
+                  onClick={() => { setMenuOpen(false); setActiveModal('profile') }}
                   className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-xl text-[#DCD2C4] hover:text-[#FF7A1A] hover:bg-[#F4F1EA]/10 transition-colors cursor-pointer"
                 >
                   <User className="w-4 h-4 text-[#FF7A1A]" />
-                  <span>Profile</span>
+                  <span>{profileData ? profileData.name : staffSession ? `Staff · ${staffSession.name}` : 'Sign In'}</span>
                 </button>
                 <button
                   type="button"
                   data-modal="register"
-                  onClick={() => { setMenuOpen(false); setActiveModal('register'); }}
+                  onClick={() => { setMenuOpen(false); setActiveModal('register') }}
                   className="w-full text-left px-3 py-2 rounded-xl text-[#DCD2C4] hover:text-[#FF7A1A] hover:bg-[#F4F1EA]/10 transition-colors cursor-pointer"
                 >
                   Register
                 </button>
+                {(profileData || staffSession) && (
+                  <button
+                    type="button"
+                    onClick={() => { setMenuOpen(false); handleLogout() }}
+                    className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-xl text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Sign Out</span>
+                  </button>
+                )}
               </div>
               <div className="pt-3 border-t border-[#F4F1EA]/10">
                 <button
                   type="button"
                   data-modal="book"
                   className="w-full text-center rounded-full bg-[#F4F1EA] py-3 text-sm font-bold text-black shadow-md hover:bg-[#FF7A1A] transition-colors cursor-pointer"
-                  onClick={() => { setMenuOpen(false); setActiveModal('book'); }}
+                  onClick={() => { setMenuOpen(false); setActiveModal('book') }}
                 >
                   Book a drop-off
                 </button>
@@ -628,11 +988,7 @@ export default function HeroFactory({ services, stats }) {
       {/* ── SECTION 1: HERO SECTION ───────────────────────────────────────── */}
       <section className="pointer-events-none relative z-10 min-h-screen flex items-center pt-28 pb-16 px-5 sm:px-8 max-w-7xl mx-auto">
         <div className="w-full flex flex-col lg:flex-row items-center">
-          
-          {/* Left Text Block */}
           <div className="pointer-events-auto lg:w-1/2 max-w-2xl py-8">
-            
-            {/* Minimalist Beige Pill Tag */}
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={heroInView ? { opacity: 1, y: 0 } : {}}
@@ -645,7 +1001,6 @@ export default function HeroFactory({ services, stats }) {
               </span>
             </motion.div>
 
-            {/* Headline with Orange underline */}
             <motion.h1
               className="text-[2.6rem] sm:text-5xl lg:text-[3.8rem] font-display font-extrabold leading-[1.08] tracking-tight text-[#F4F1EA] mb-6"
               initial={{ opacity: 0, y: 20 }}
@@ -654,9 +1009,7 @@ export default function HeroFactory({ services, stats }) {
             >
               From dirty bag to fresh clothes,{' '}
               <span className="relative whitespace-nowrap">
-                <span className="relative z-10 text-gradient-mono">
-                  on autopilot.
-                </span>
+                <span className="relative z-10 text-gradient-mono">on autopilot.</span>
                 <motion.span
                   className="absolute bottom-1.5 left-0 right-0 h-[3px] bg-[#FF7A1A] shadow-[0_0_10px_#FF7A1A] rounded-full -z-0"
                   initial={{ scaleX: 0, originX: 0 }}
@@ -666,7 +1019,6 @@ export default function HeroFactory({ services, stats }) {
               </span>
             </motion.h1>
 
-            {/* Subtext in warm sand */}
             <motion.p
               className="text-base md:text-lg text-[#DCD2C4] leading-relaxed mb-8 max-w-lg"
               initial={{ opacity: 0 }}
@@ -676,7 +1028,6 @@ export default function HeroFactory({ services, stats }) {
               Drop your laundry at the Laundry Counter, track every garment through washing, drying, ironing, and packaging, and collect spotless clothes in 24 hours.
             </motion.p>
 
-            {/* Action Buttons */}
             <motion.div
               className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5"
               initial={{ opacity: 0, y: 12 }}
@@ -706,7 +1057,6 @@ export default function HeroFactory({ services, stats }) {
               </motion.div>
             </motion.div>
 
-            {/* Key Value Perks / Trust strip with Orange Icons */}
             <motion.ul
               className="mt-8 flex flex-wrap gap-6 text-sm text-[#DCD2C4] font-medium"
               initial={{ opacity: 0 }}
@@ -728,13 +1078,10 @@ export default function HeroFactory({ services, stats }) {
             </motion.ul>
           </div>
 
-          {/* Right Spacer (Dedicated for the 3D Machine Model) */}
           <div className="lg:w-1/2 min-h-[460px] pointer-events-none" />
-
         </div>
       </section>
 
-      {/* 3D Orbit Tip */}
       <aside aria-label="3D model control tip" className="pointer-events-none fixed bottom-5 right-6 md:right-10 z-20 hidden md:flex items-center gap-2 px-4 py-2 rounded-full bg-black/80 border border-[#F4F1EA]/15 backdrop-blur-md text-xs text-[#DCD2C4]">
         <Compass className="h-4 w-4 text-[#FF7A1A] animate-spin-slow" />
         <span>Drag to rotate · Hover stations to inspect</span>
@@ -743,8 +1090,6 @@ export default function HeroFactory({ services, stats }) {
       {/* ── SECTION 2: LIVE LAUNDRY OPERATIONS DASHBOARD ────────────────── */}
       <section id="dashboard" className="relative z-20 pt-16 pb-24 px-5 sm:px-8 max-w-7xl mx-auto bg-black">
         <div className="flex flex-col lg:flex-row items-center gap-14">
-          
-          {/* Operations Copy */}
           <div className="lg:w-1/2">
             <span className="text-xs uppercase font-mono tracking-widest text-[#FF7A1A] font-semibold">
               Real-Time Control
@@ -760,41 +1105,42 @@ export default function HeroFactory({ services, stats }) {
 
             <div className="mt-8 grid grid-cols-2 gap-4">
               <div className="p-5 rounded-2xl bg-[#0C0C0E] border border-[#F4F1EA]/10 shadow-lg">
-                <div className="text-2xl font-display font-bold text-[#F4F1EA]">{(stats?.customers || 3200).toLocaleString()}+</div>
-                <div className="text-xs text-[#A89F91] mt-1 uppercase font-mono">Verified Customers</div>
+                <div className="text-2xl font-display font-bold text-[#F4F1EA]">
+                  {stats ? stats.customers.toLocaleString() : '—'}
+                </div>
+                <div className="text-xs text-[#A89F91] mt-1 uppercase font-mono">Registered Accounts</div>
               </div>
               <div className="p-5 rounded-2xl bg-[#0C0C0E] border border-[#F4F1EA]/10 shadow-lg">
-                <div className="text-2xl font-display font-bold text-[#FF7A1A]">{(stats?.pending || 47)}</div>
-                <div className="text-xs text-[#A89F91] mt-1 uppercase font-mono">Active Loads Today</div>
+                <div className="text-2xl font-display font-bold text-[#FF7A1A]">
+                  {stats ? stats.pending : '—'}
+                </div>
+                <div className="text-xs text-[#A89F91] mt-1 uppercase font-mono">Active Loads</div>
               </div>
             </div>
           </div>
 
-          {/* Luxury Operations Card */}
+          {/* Live Database Operations Card */}
           <div className="lg:w-1/2 w-full">
             <div className="rounded-2xl border border-[#F4F1EA]/15 bg-[#0A0A0D]/95 backdrop-blur-2xl p-6 shadow-2xl">
-              
-              {/* Window Bar Header */}
               <div className="flex items-center justify-between pb-4 border-b border-[#F4F1EA]/10 mb-5">
                 <div className="flex items-center gap-1.5">
-                  <div className="w-3 h-3 rounded-full bg-[#EF4444] shadow-[0_0_8px_rgba(239,68,68,0.4)]" />
-                  <div className="w-3 h-3 rounded-full bg-[#22C55E] shadow-[0_0_8px_rgba(34,197,94,0.4)]" />
-                  <div className="w-3 h-3 rounded-full bg-[#FACC15] shadow-[0_0_8px_rgba(250,204,21,0.4)]" />
+                  <div className="w-3 h-3 rounded-full bg-[#EF4444]" />
+                  <div className="w-3 h-3 rounded-full bg-[#22C55E]" />
+                  <div className="w-3 h-3 rounded-full bg-[#FACC15]" />
                 </div>
                 <span className="text-xs font-mono text-[#DCD2C4] tracking-wider">
                   HYDRAWASH // OPS MONITOR
                 </span>
                 <span className="text-[10px] text-[#FF7A1A] bg-[#FF7A1A]/10 border border-[#FF7A1A]/30 px-2 py-0.5 rounded-full font-mono">
-                  ● ACTIVE
+                  {stats ? '● LIVE DB' : '○ OFFLINE'}
                 </span>
               </div>
 
-              {/* 3 Metrics Row */}
               <div className="grid grid-cols-3 gap-3 mb-6">
                 {[
-                  { label: 'Active Loads', val: stats?.pending || '47', delta: 'Running', accent: true },
-                  { label: 'Avg Turnaround', val: '22.4h', delta: 'Under 24h', accent: false },
-                  { label: 'Satisfaction', val: '99.2%', delta: '4.9★', accent: false },
+                  { label: 'Active Loads', val: stats ? stats.pending : '—', delta: 'In Queue', accent: true },
+                  { label: 'Delivered', val: stats ? stats.delivered : '—', delta: 'Completed', accent: false },
+                  { label: 'Items Cleaned', val: stats ? stats.items_cleaned : '—', delta: 'Verified', accent: false },
                 ].map((m, i) => (
                   <div key={i} className="p-3.5 rounded-xl bg-[#131418] border border-[#F4F1EA]/10">
                     <p className="text-[10px] uppercase font-mono tracking-wider text-[#A89F91] mb-1">{m.label}</p>
@@ -804,80 +1150,79 @@ export default function HeroFactory({ services, stats }) {
                 ))}
               </div>
 
-              {/* Live Batch Pipeline */}
               <div className="space-y-3 mb-6">
                 <p className="text-xs font-semibold text-[#F4F1EA] uppercase tracking-wider font-mono">
-                  Active Batches in Process
+                  Active Orders in Database
                 </p>
-                {[
-                  { id: 'Batch #1042', cycle: 'Washing Cycle (30°C)', detail: 'Mixed Delicates · Bag #38', status: 'In Drum' },
-                  { id: 'Batch #1048', cycle: 'Tumble Drying (Low Heat)', detail: 'Egyptian Cotton Linens', status: '15 min left' },
-                ].map((b, i) => (
-                  <div key={i} className="flex items-center justify-between p-3.5 rounded-xl bg-[#131418] border border-[#F4F1EA]/10">
-                    <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-lg bg-[#FF7A1A]/10 border border-[#FF7A1A]/20 flex items-center justify-center text-[#FF7A1A]">
-                        <Package className="w-4 h-4" />
+                {activeBatches.length > 0 ? (
+                  activeBatches.map((b) => (
+                    <div key={b.order_code} className="flex items-center justify-between p-3.5 rounded-xl bg-[#131418] border border-[#F4F1EA]/10">
+                      <div className="flex items-center gap-3">
+                        <div className="w-8 h-8 rounded-lg bg-[#FF7A1A]/10 border border-[#FF7A1A]/20 flex items-center justify-center text-[#FF7A1A]">
+                          <Package className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <p className="text-xs font-bold text-[#F4F1EA]">Order #{b.order_code} · {b.bag_id}</p>
+                          <p className="text-[11px] text-[#A89F91]">{b.residence_name} · {b.total_count} items</p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-xs font-bold text-[#F4F1EA]">{b.id} — {b.cycle}</p>
-                        <p className="text-[11px] text-[#A89F91]">{b.detail}</p>
-                      </div>
+                      <span className="text-[10px] font-mono font-medium text-[#FF7A1A] bg-[#FF7A1A]/10 border border-[#FF7A1A]/30 px-2.5 py-1 rounded-full">
+                        {b.status}
+                      </span>
                     </div>
-                    <span className="text-[10px] font-mono font-medium text-[#FF7A1A] bg-[#FF7A1A]/10 border border-[#FF7A1A]/30 px-2.5 py-1 rounded-full">
-                      {b.status}
-                    </span>
+                  ))
+                ) : (
+                  <div className="p-4 rounded-xl bg-[#131418] border border-[#F4F1EA]/10 text-xs text-[#A89F91] font-mono text-center">
+                    {stats ? 'No active orders currently in queue.' : 'Start backend server to load live MySQL queue.'}
                   </div>
-                ))}
+                )}
               </div>
 
-              {/* Weekly Volume Bar Chart */}
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <p className="text-xs font-semibold text-[#F4F1EA] uppercase tracking-wider font-mono">
-                    Weekly Garment Throughput
+                    Recorded Daily Throughput
                   </p>
                   <span className="text-[10px] font-mono text-[#A89F91]">
-                    {hoveredBar !== null
-                      ? `${days[hoveredBar]}: ${weeklyVolume[hoveredBar] * 14} garments`
-                      : 'Peak: Sat (1,288)'}
+                    {hoveredBar !== null && dailyThroughput[hoveredBar]
+                      ? `${dailyThroughput[hoveredBar].day}: ${dailyThroughput[hoveredBar].items_received} items`
+                      : `${dailyThroughput.length} day(s) in MySQL`}
                   </span>
                 </div>
-                <div className="relative flex items-end gap-2 h-24 px-1 pt-2">
-                  {weeklyVolume.map((val, idx) => {
-                    const isHovered = hoveredBar === idx
-                    const isPeak = val === 92
-
-                    return (
-                      <div
-                        key={idx}
-                        className="flex-1 flex flex-col items-center gap-1.5 cursor-pointer group"
-                        onMouseEnter={() => setHoveredBar(idx)}
-                        onMouseLeave={() => setHoveredBar(null)}
-                      >
+                {dailyThroughput.length > 0 ? (
+                  <div className="relative flex items-end gap-2 h-24 px-1 pt-2">
+                    {dailyThroughput.map((row, idx) => {
+                      const itemsVal = Number(row.items_received || 0)
+                      const heightPct = Math.max(12, Math.round((itemsVal / maxDailyItems) * 100))
+                      const isHovered = hoveredBar === idx
+                      return (
                         <div
-                          className={`w-full rounded-t-md transition-all duration-300 relative ${
-                            isHovered
-                              ? 'bg-[#FF7A1A] shadow-[0_0_12px_#FF7A1A]'
-                              : isPeak
-                                ? 'bg-gradient-to-t from-[#FF7A1A] to-[#F4F1EA] shadow-[0_0_8px_rgba(255,122,26,0.3)]'
-                                : 'bg-[#222126] group-hover:bg-[#FF7A1A]/70'
-                          }`}
-                          style={{ height: `${val}%` }}
-                        />
-                        <span className={`text-[9px] font-mono transition-colors ${
-                          isHovered || isPeak ? 'text-[#FF7A1A] font-bold' : 'text-[#A89F91]'
-                        }`}>
-                          {days[idx]}
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
+                          key={row.day || idx}
+                          className="flex-1 flex flex-col items-center gap-1.5 cursor-pointer group"
+                          onMouseEnter={() => setHoveredBar(idx)}
+                          onMouseLeave={() => setHoveredBar(null)}
+                        >
+                          <div
+                            className={`w-full rounded-t-md transition-all duration-300 ${
+                              isHovered ? 'bg-[#FF7A1A] shadow-[0_0_12px_#FF7A1A]' : 'bg-[#222126] group-hover:bg-[#FF7A1A]/70'
+                            }`}
+                            style={{ height: `${heightPct}%` }}
+                          />
+                          <span className={`text-[9px] font-mono ${isHovered ? 'text-[#FF7A1A] font-bold' : 'text-[#A89F91]'}`}>
+                            {String(row.day).slice(5)}
+                          </span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <div className="h-16 flex items-center justify-center text-xs text-[#A89F91] font-mono border border-[#F4F1EA]/5 rounded-xl">
+                    No throughput records yet.
+                  </div>
+                )}
               </div>
-
             </div>
           </div>
-
         </div>
       </section>
 
@@ -897,14 +1242,14 @@ export default function HeroFactory({ services, stats }) {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           {[
-            { step: '01', title: 'Schedule Online', desc: 'Choose your desired service, date, and pickup time window in under 60 seconds.' },
-            { step: '02', title: 'Laundry Counter Drop-off', desc: 'Hand over your laundry bag directly at your hostel Laundry Counter.' },
-            { step: '03', title: 'Smart Cleaning', desc: 'Clothes are inspected, sorted, washed with eco-detergents, dried, and steam pressed.' },
-            { step: '04', title: 'Next-Day Return', desc: 'Fresh, crisp garments are returned within 24 hours, ready to wear.' },
+            { step: '01', title: 'Register Account', desc: 'Sign up with your university email to receive a unique Bag ID and active plan.' },
+            { step: '02', title: 'Laundry Counter Drop-off', desc: 'Hand over your tagged laundry bag at your hostel counter.' },
+            { step: '03', title: 'Smart Cleaning', desc: 'Clothes are sorted, washed, dried, and steam pressed with live status tracking.' },
+            { step: '04', title: '24-Hour Return', desc: 'Fresh garments are delivered back ready for pickup.' },
           ].map((s, idx) => (
             <div
               key={idx}
-              className="rounded-2xl border border-[#F4F1EA]/10 bg-[#0C0C0E] p-6 shadow-md hover:border-[#FF7A1A]/40 hover:-translate-y-1 hover:shadow-[0_12px_30px_rgba(0,0,0,0.8)] transition-all duration-300 group"
+              className="rounded-2xl border border-[#F4F1EA]/10 bg-[#0C0C0E] p-6 shadow-md hover:border-[#FF7A1A]/40 hover:-translate-y-1 transition-all duration-300 group"
             >
               <span className="text-3xl font-display font-bold text-[#FF7A1A]/40 group-hover:text-[#FF7A1A] transition-colors">
                 {s.step}
@@ -918,32 +1263,7 @@ export default function HeroFactory({ services, stats }) {
         </div>
       </section>
 
-      {/* ── SECTION 5: CERTIFICATIONS & TRUST BADGES ──────────────────────── */}
-      <section className="relative z-20 py-12 px-5 sm:px-8 border-t border-[#F4F1EA]/10 bg-black">
-        <div className="max-w-7xl mx-auto">
-          <p className="text-center text-xs font-mono font-medium text-[#A89F91] uppercase tracking-widest mb-6">
-            Certified Fabric Care Standards & Facility Safety
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-6 sm:gap-10">
-            {[
-              'Woolmark Garment Certified',
-              'Oeko-Tex 100 Eco-Detergents',
-              '24-Hour Delivery Guarantee',
-              'Laundry Counter Drop-off',
-            ].map((badge, i) => (
-              <div
-                key={i}
-                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0C0C0E] border border-[#F4F1EA]/10 text-xs font-medium text-[#DCD2C4] hover:border-[#FF7A1A]/40 hover:text-[#F4F1EA] transition-all duration-200 shadow-sm cursor-default"
-              >
-                <ShieldCheck className="w-4 h-4 text-[#FF7A1A]" />
-                <span>{badge}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ── SECTION 7: PUSHPIN TEAR FOOTER ───────────────────────────────── */}
+      {/* ── SECTION 5: FOOTER ─────────────────────────────────────────────── */}
       <section className="relative z-20 w-full overflow-hidden border-t border-[#F4F1EA]/10 bg-black">
         <PushpinTearFooter
           brand="HydraWash."
@@ -965,55 +1285,52 @@ export default function HeroFactory({ services, stats }) {
           seed={11}
           height="100svh"
           email="support@hydrawash.in"
-          newsletter={{
-            label: "Receive weekly pickup perks & route expansions",
-            placeholder: "your@email.com",
-          }}
-          status={{ label: "facility operational · 24/7" }}
+          newsletter={{ label: 'campus laundry updates', placeholder: 'Enter university email' }}
+          status={{ label: 'campus laundry · 24/7' }}
           mark="HW / 2026"
           timeZone="Asia/Kolkata"
           timeLabel="IST"
           socials={[
-            { icon: "x", label: "X / Twitter", href: "#" },
-            { icon: "ig", label: "Instagram", href: "#" },
-            { icon: "linkedin", label: "LinkedIn", href: "#" },
-            { icon: "github", label: "GitHub", href: "#" },
+            { icon: 'x', label: 'X', href: '#' },
+            { icon: 'ig', label: 'Instagram', href: '#' },
+            { icon: 'linkedin', label: 'LinkedIn', href: '#' },
+            { icon: 'github', label: 'GitHub', href: '#' },
           ]}
           columns={[
             {
-              title: "care cycles",
+              title: 'services',
               links: [
-                { label: "Book a Drop-off", href: "#book" },
-                { label: "Register Student", href: "#register" },
-                { label: "Track by Bag ID", href: "#tracking" },
-                { label: "Resident Profile", href: "#profile" },
-                { label: "File a Complaint", href: "#complaint" },
+                { label: 'Book a Drop-off', href: '#book' },
+                { label: 'Register', href: '#register' },
+                { label: 'Track Order', href: '#tracking' },
+                { label: 'Profile', href: '#profile' },
+                { label: 'Complaint', href: '#complaint' },
               ],
-              cta: { label: "book pickup.", href: "#book" },
+              cta: { label: 'book drop-off.', href: '#book' },
             },
             {
-              title: "operations",
+              title: 'operations',
               links: [
-                { label: "Live Dashboard", href: "#dashboard" },
-                { label: "Real-time Tracker", href: "#tracking" },
-                { label: "Register Account", href: "#register" },
-                { label: "Complaint Desk", href: "#complaint" },
+                { label: 'Live Dashboard', href: '#dashboard' },
+                { label: 'Real-time Tracker', href: '#tracking' },
+                { label: 'Register Account', href: '#register' },
+                { label: 'Complaint Desk', href: '#complaint' },
               ],
-              cta: { label: "track load.", href: "#tracking" },
+              cta: { label: 'track load.', href: '#tracking' },
             },
           ]}
           sideLinks={[
-            { icon: "shield", label: "privacy policy", href: "#" },
-            { icon: "doc", label: "terms & care standards", href: "#" },
+            { icon: 'shield', label: 'privacy policy', href: '#' },
+            { icon: 'doc', label: 'terms & care standards', href: '#' },
           ]}
-          chat={{ label: "chat concierge" }}
-          copyright="© 2026 HydraWash Technologies. All rights reserved."
-          credit="autonomous fabric care"
-          handle={{ label: "@hydrawash.care", href: "#" }}
+          chat={{ label: 'support' }}
+          copyright="© 2026 HydraWash. All rights reserved."
+          credit="campus fabric care"
+          handle={{ label: '@hydrawash', href: '#' }}
         />
       </section>
 
-      {/* ── UNIFIED POPUP MODALS (PORTAL TO DOCUMENT BODY) ────────────────── */}
+      {/* ── UNIFIED POPUP MODALS ──────────────────────────────────────────── */}
       {typeof document !== 'undefined' && createPortal(
         <AnimatePresence>
           {activeModal && (
@@ -1022,7 +1339,6 @@ export default function HeroFactory({ services, stats }) {
               style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999999 }}
               className="fixed inset-0 z-[999999] overflow-y-auto overflow-x-hidden"
             >
-              {/* Backdrop */}
               <motion.div
                 key="modal-backdrop"
                 initial={{ opacity: 0 }}
@@ -1031,966 +1347,1434 @@ export default function HeroFactory({ services, stats }) {
                 transition={{ duration: 0.2 }}
                 style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
                 className="fixed inset-0 bg-black/85 backdrop-blur-md"
-                onClick={() => {
-                  setActiveModal(null)
-                  setBookSuccess(null)
-                  setBookError(null)
-                  setRegisterSuccess(null)
-                  setRegisterError(null)
-                }}
+                onClick={closeModal}
               />
 
-              {/* Centering Wrapper: pointer-events-none allows clicks on empty area to hit backdrop */}
               <div className="min-h-full flex items-center justify-center p-4 sm:p-6 relative z-10 pointer-events-none">
-                {/* ── TRACK ID POPUP MODAL ─────────────────────────────────────── */}
+                {/* ── TRACK ID MODAL ────────────────────────────────────────── */}
                 {activeModal === 'track' && (
                   <motion.div
                     key="modal-track"
                     initial={{ opacity: 0, scale: 0.94, y: 20 }}
                     animate={{ opacity: 1, scale: 1, y: 0 }}
                     exit={{ opacity: 0, scale: 0.94, y: 20 }}
-                    transition={{ type: "spring", damping: 26, stiffness: 320 }}
+                    transition={{ type: 'spring', damping: 26, stiffness: 320 }}
                     onClick={(e) => e.stopPropagation()}
                     className="pointer-events-auto relative z-10 w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="tracking-modal-title"
                   >
-              {/* Warm ambient orange halo */}
-              <div
-                className="pointer-events-none absolute -top-24 -right-24 w-60 h-60 rounded-full bg-[#FF7A1A]/15 blur-3xl"
-                aria-hidden="true"
-              />
-
-              {/* Close Button */}
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="absolute top-5 right-5 z-30 p-2 rounded-full text-[#DCD2C4]/70 hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 border border-[#F4F1EA]/10 bg-black/60 backdrop-blur-md transition-colors cursor-pointer"
-                aria-label="Close tracking popup"
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              {/* Modal Header */}
-              <div className="mb-6 pr-8">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#FF7A1A]/30 bg-[#FF7A1A]/10 text-[#FF7A1A] text-[10px] font-mono uppercase tracking-widest mb-3">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#FF7A1A] shadow-[0_0_8px_#FF7A1A] animate-pulse" />
-                  LAUNDRY_ORDER · REAL-TIME TELEMETRY
-                </div>
-                <h2 id="tracking-modal-title" className="text-2xl sm:text-3xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
-                  Track Your Laundry
-                </h2>
-                <p className="mt-1.5 text-xs sm:text-sm text-[#DCD2C4]/70 leading-relaxed font-body">
-                  Search by 6-digit order code (try <span className="text-[#FF7A1A] font-mono font-bold">#482019</span> or <span className="text-[#FF7A1A] font-mono font-bold">#104249</span>) or order ID (<span className="text-[#FF7A1A] font-mono font-bold">#1042</span>) to track garment status, laundry bag RFID, and counter delivery schedule.
-                </p>
-              </div>
-
-              {/* Tracking Widget */}
-              <div className="w-full flex justify-center">
-                <TrackingWidget autoFocus={true} />
-              </div>
-            </motion.div>
-          )}
-
-          {/* ── COMPLAINT POPUP MODAL ────────────────────────────────────────── */}
-          {activeModal === 'complaint' && (
-            <motion.div
-              key="modal-complaint"
-              initial={{ opacity: 0, scale: 0.94, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.94, y: 20 }}
-              transition={{ type: "spring", damping: 26, stiffness: 320 }}
-              onClick={(e) => e.stopPropagation()}
-              className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="complaint-modal-title"
-            >
-              {/* Warm ambient orange halo */}
-              <div
-                className="pointer-events-none absolute -top-24 -right-24 w-60 h-60 rounded-full bg-[#FF7A1A]/15 blur-3xl"
-                aria-hidden="true"
-              />
-
-              {/* Close Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveModal(null)
-                  setComplaintSuccess(null)
-                  setComplaintError(null)
-                }}
-                className="absolute top-5 right-5 z-30 p-2 rounded-full text-[#DCD2C4]/70 hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 border border-[#F4F1EA]/10 bg-black/60 backdrop-blur-md transition-colors cursor-pointer"
-                aria-label="Close complaint popup"
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              {complaintSuccess ? (
-                /* Success Confirmation State */
-                <div className="py-4 text-center flex flex-col items-center">
-                  <div className="w-14 h-14 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] mb-4">
-                    <CheckCircle2 className="w-8 h-8" />
-                  </div>
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#22C55E]/30 bg-[#22C55E]/10 text-[#22C55E] text-[10px] font-mono uppercase tracking-widest mb-3">
-                    Ticket Logged · Assigned to Staff
-                  </span>
-                  <h3 className="text-2xl font-display font-extrabold text-[#F4F1EA] mb-2">
-                    Complaint Received
-                  </h3>
-                  <div className="my-3 px-4 py-2.5 rounded-2xl bg-black/60 border border-[#FF7A1A]/30 text-center w-full max-w-xs">
-                    <span className="text-[11px] text-[#DCD2C4]/60 uppercase tracking-wider block">Ticket Reference (request_id)</span>
-                    <span className="text-lg font-mono font-bold text-[#FF7A1A]">{complaintSuccess.ticketId}</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 w-full max-w-xs text-[11px] mb-4 text-left p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/10">
-                    <div>
-                      <span className="text-[#DCD2C4]/60 text-[10px] uppercase font-mono block">Order Code</span>
-                      <span className="font-mono text-[#F4F1EA] font-semibold">#{complaintSuccess.orderCode}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#DCD2C4]/60 text-[10px] uppercase font-mono block">Bag RFID</span>
-                      <span className="font-mono text-[#22C55E] font-semibold">{complaintSuccess.bagId}</span>
-                    </div>
-                    <div className="col-span-2 pt-1 border-t border-[#F4F1EA]/5">
-                      <span className="text-[#DCD2C4]/60 text-[10px] uppercase font-mono block">Assigned Handler</span>
-                      <span className="text-[#DCD2C4] font-medium">{complaintSuccess.processedBy}</span>
-                    </div>
-                  </div>
-                  <p className="text-xs sm:text-sm text-[#DCD2C4]/80 max-w-sm mb-6 leading-relaxed">
-                    {complaintSuccess.message}
-                  </p>
-                  <div className="flex gap-3 w-full">
                     <button
                       type="button"
-                      onClick={() => {
-                        setComplaintSuccess(null)
-                        setComplaintForm({
-                          orderCode: '482019',
-                          bagId: 'BAG-8842',
-                          residenceName: 'Hall of Residence 3 (Block B, Room 304)',
-                          issueType: 'Wash Quality / Stains not removed',
-                          description: '',
-                        })
-                      }}
-                      className="flex-1 py-3 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs font-semibold hover:border-[#FF7A1A]/40 transition cursor-pointer"
+                      onClick={closeModal}
+                      className="absolute top-5 right-5 z-30 p-2 rounded-full text-[#DCD2C4]/70 hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 border border-[#F4F1EA]/10 bg-black/60 transition-colors cursor-pointer"
+                      aria-label="Close tracking popup"
                     >
-                      File Another
+                      <X className="w-5 h-5" />
                     </button>
+
+                    <div className="mb-6 pr-8">
+                      <h2 id="tracking-modal-title" className="text-2xl sm:text-3xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
+                        Track Your Laundry
+                      </h2>
+                    </div>
+
+                    <div className="w-full flex justify-center">
+                      <TrackingWidget autoFocus={true} initialOrderCode={trackOrderCode} />
+                    </div>
+                  </motion.div>
+                )}
+
+                {/* ── COMPLAINT MODAL ───────────────────────────────────────── */}
+                {activeModal === 'complaint' && (
+                  <motion.div
+                    key="modal-complaint"
+                    initial={{ opacity: 0, scale: 0.94, y: 20 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.94, y: 20 }}
+                    transition={{ type: 'spring', damping: 26, stiffness: 320 }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="complaint-modal-title"
+                  >
                     <button
                       type="button"
-                      onClick={() => {
-                        setActiveModal(null)
-                        setComplaintSuccess(null)
-                      }}
-                      className="flex-1 py-3 rounded-full bg-[#F4F1EA] text-black text-xs font-display font-bold hover:bg-[#FF7A1A] transition shadow-md cursor-pointer"
+                      onClick={closeModal}
+                      className="absolute top-5 right-5 z-30 p-2 rounded-full text-[#DCD2C4]/70 hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 border border-[#F4F1EA]/10 bg-black/60 transition-colors cursor-pointer"
+                      aria-label="Close complaint popup"
                     >
-                      Done
+                      <X className="w-5 h-5" />
                     </button>
-                  </div>
-                </div>
-              ) : (
-                /* Complaint Form */
-                <div>
-                  <div className="mb-5 pr-8">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#FF7A1A]/30 bg-[#FF7A1A]/10 text-[#FF7A1A] text-[10px] font-mono uppercase tracking-widest mb-2.5">
-                      <AlertCircle className="w-3 h-3" />
-                      ACCOUNT_DELETION_REQUEST / SERVICE SUPPORT
-                    </div>
-                    <h2 id="complaint-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
-                      File a Service Issue
-                    </h2>
-                    <p className="mt-1 text-xs text-[#DCD2C4]/70 leading-relaxed font-body">
-                      Report wash quality, delays, missing articles, or submit an account query. Counter staff inspects and responds promptly.
-                    </p>
-                  </div>
 
-                  {complaintError && (
-                    <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">
-                      <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                      <span>{complaintError}</span>
-                    </div>
-                  )}
-
-                  <form onSubmit={handleComplaintSubmit} className="space-y-3.5">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          6-Digit Order Code (order_code)
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="e.g. 482019"
-                          value={complaintForm.orderCode}
-                          onChange={(e) => setComplaintForm({ ...complaintForm, orderCode: e.target.value })}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Student Bag ID (bag_id)
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="e.g. BAG-8842"
-                          value={complaintForm.bagId}
-                          onChange={(e) => setComplaintForm({ ...complaintForm, bagId: e.target.value })}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        Campus Residence (residence_id)
-                      </label>
-                      <select
-                        value={complaintForm.residenceName}
-                        onChange={(e) => setComplaintForm({ ...complaintForm, residenceName: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
-                      >
-                        <option value="Hall of Residence 3 (Block B, Room 304)">Hall of Residence 3 (Block B, Room 304)</option>
-                        <option value="Hall of Residence 1 (Block A, Room 112)">Hall of Residence 1 (Block A, Room 112)</option>
-                        <option value="Hall of Residence 2 (Block C, Room 208)">Hall of Residence 2 (Block C, Room 208)</option>
-                        <option value="Oak Hall Graduate Suites (Room 401)">Oak Hall Graduate Suites (Room 401)</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        Issue Reason (reason) *
-                      </label>
-                      <select
-                        value={complaintForm.issueType}
-                        onChange={(e) => setComplaintForm({ ...complaintForm, issueType: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
-                      >
-                        <option value="Wash Quality / Stains not removed">Wash Quality / Stains not removed</option>
-                        <option value="Missing Garment / Item Count Mismatch">Missing Garment / Item Count Mismatch</option>
-                        <option value="Turnaround Delay (> 24 hours)">Turnaround Delay (&gt; 24 hours)</option>
-                        <option value="Damaged Fabric or Button">Damaged Fabric or Button</option>
-                        <option value="Locker / Counter Handover Issue">Locker / Counter Handover Issue</option>
-                        <option value="Account Deletion or Data Erasure Request">Account Deletion or Data Erasure Request</option>
-                        <option value="Other Service Concern">Other Service Concern</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        Description & Details *
-                      </label>
-                      <textarea
-                        rows={3}
-                        required
-                        placeholder="Detail which garments, drop-off counter time, or issue description..."
-                        value={complaintForm.description}
-                        onChange={(e) => setComplaintForm({ ...complaintForm, description: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition resize-none"
-                      />
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={complaintSubmitting}
-                      className="w-full py-3 rounded-full bg-[#FF7A1A] hover:bg-[#ff8c38] text-black text-xs font-display font-bold shadow-[0_4px_20px_rgba(255,122,26,0.3)] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                    >
-                      {complaintSubmitting ? (
-                        <>
-                          <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
-                          <span>Filing Ticket with Counter Desk...</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>Submit Ticket to Counter Staff</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </>
-                      )}
-                    </button>
-                  </form>
-                </div>
-              )}
-            </motion.div>
-          )}
-
-          {/* ── PROFILE POPUP MODAL ───────────────────────────────────────────── */}
-          {activeModal === 'profile' && (
-            <motion.div
-              key="modal-profile"
-              initial={{ opacity: 0, scale: 0.94, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.94, y: 20 }}
-              transition={{ type: "spring", damping: 26, stiffness: 320 }}
-              onClick={(e) => e.stopPropagation()}
-              className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="profile-modal-title"
-            >
-              {/* Warm halo */}
-              <div
-                className="pointer-events-none absolute -top-24 -right-24 w-60 h-60 rounded-full bg-[#FF7A1A]/15 blur-3xl"
-                aria-hidden="true"
-              />
-
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="absolute top-5 right-5 z-30 p-2 rounded-full text-[#DCD2C4]/70 hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 border border-[#F4F1EA]/10 bg-black/60 backdrop-blur-md transition-colors cursor-pointer"
-                aria-label="Close profile popup"
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              <div className="mb-5 pr-8">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#FF7A1A]/30 bg-[#FF7A1A]/10 text-[#FF7A1A] text-[10px] font-mono uppercase tracking-widest mb-2.5">
-                  <User className="w-3 h-3" />
-                  CUSTOMER · STUDENT RESIDENT RECORD
-                </div>
-                <h2 id="profile-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
-                  Resident Profile
-                </h2>
-              </div>
-
-              {/* Resident Identity Card */}
-              <div className="p-4 rounded-2xl bg-black/60 border border-[#F4F1EA]/10 mb-4 flex items-center gap-4">
-                <div className="w-14 h-14 rounded-2xl bg-[#FF7A1A]/20 border border-[#FF7A1A]/40 flex items-center justify-center text-xl font-display font-bold text-[#FF7A1A]">
-                  HS
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-display font-bold text-[#F4F1EA] truncate">Heramb Sharma</h3>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/30 text-[#22C55E]">
-                      Active
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#DCD2C4]/70 font-mono mt-0.5">customer_id: CUST-1042 · Roll: 2025BTECH041</p>
-                  <div className="flex items-center gap-2 mt-1 text-[11px] text-[#FF7A1A]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] animate-pulse" />
-                    <span className="font-mono font-bold">Laundry Bag Tag: BAG-8842 (RFID Active)</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Residence & Contact info */}
-              <div className="space-y-2 mb-4 text-xs">
-                <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/5">
-                  <div className="flex items-center gap-2 text-[#DCD2C4]/70">
-                    <MapPin className="w-3.5 h-3.5 text-[#FF7A1A]" />
-                    <span>Campus & Residence</span>
-                  </div>
-                  <span className="font-semibold text-[#F4F1EA]">Main Campus · Hall 3 (Block B, 304)</span>
-                </div>
-                <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/5">
-                  <div className="flex items-center gap-2 text-[#DCD2C4]/70">
-                    <Phone className="w-3.5 h-3.5 text-[#FF7A1A]" />
-                    <span>Phone</span>
-                  </div>
-                  <span className="font-mono text-[#F4F1EA]">+91 98765 43210</span>
-                </div>
-                <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/5">
-                  <div className="flex items-center gap-2 text-[#DCD2C4]/70">
-                    <Mail className="w-3.5 h-3.5 text-[#FF7A1A]" />
-                    <span>Email</span>
-                  </div>
-                  <span className="font-mono text-[#F4F1EA]">heramb.sharma@hostel.edu</span>
-                </div>
-              </div>
-
-              {/* CUSTOMER_SUBSCRIPTION & SUBSCRIPTION_PLAN card */}
-              <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#18181B] to-[#0E0E10] border border-[#FF7A1A]/30 mb-4">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-[#FF7A1A]" />
-                    <span className="text-xs font-display font-bold text-[#F4F1EA]">Campus Pro Subscription</span>
-                  </div>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FF7A1A]/15 border border-[#FF7A1A]/40 text-[#FF7A1A]">
-                    6 Cycles Left
-                  </span>
-                </div>
-                {/* Cycles Gauge */}
-                <div className="w-full bg-black/60 rounded-full h-2 mb-2 overflow-hidden border border-[#F4F1EA]/10">
-                  <div className="bg-[#FF7A1A] h-full rounded-full transition-all" style={{ width: '70%' }} />
-                </div>
-                <div className="flex items-center justify-between text-[10px] font-mono text-[#DCD2C4]/70">
-                  <span>cycles_used: 14 / 20</span>
-                  <span>valid: 01 Oct – 30 Nov 2026</span>
-                </div>
-                <div className="mt-2 pt-2 border-t border-[#F4F1EA]/10 flex items-center justify-between text-[10px] text-[#A89F91]">
-                  <span>Last Payment: ₹899 (UPI)</span>
-                  <span className="text-[#22C55E] font-mono">STATUS: SUCCESS</span>
-                </div>
-              </div>
-
-              {/* Recent Orders History */}
-              <div className="mb-5">
-                <span className="text-[10px] uppercase font-mono text-[#DCD2C4]/60 tracking-wider block mb-2">
-                  Recent Orders (LAUNDRY_ORDER)
-                </span>
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/5 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[#FF7A1A] font-bold">#482019</span>
-                      <span className="text-[#F4F1EA]">Eco Wash Cycle</span>
-                      <span className="text-[10px] text-[#A89F91] font-mono">(12 items)</span>
-                    </div>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FF7A1A]/15 text-[#FF7A1A]">In Wash</span>
-                  </div>
-                  <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/5 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[#DCD2C4] font-bold">#104249</span>
-                      <span className="text-[#F4F1EA]">Steam Press & Iron</span>
-                      <span className="text-[10px] text-[#A89F91] font-mono">(8 items)</span>
-                    </div>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#22C55E]/15 text-[#22C55E]">Delivered</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex flex-col sm:flex-row gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('track')}
-                  className="flex-1 py-2.5 rounded-full border border-[#FF7A1A]/30 bg-[#FF7A1A]/10 text-[#FF7A1A] text-xs font-semibold hover:bg-[#FF7A1A]/20 transition cursor-pointer text-center"
-                >
-                  Track Active (#482019)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('book')}
-                  className="flex-1 py-2.5 rounded-full bg-[#F4F1EA] text-black text-xs font-display font-bold hover:bg-[#FF7A1A] transition cursor-pointer text-center"
-                >
-                  Book New Drop-off
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('complaint')}
-                  className="py-2.5 px-3 rounded-full border border-[#F4F1EA]/15 text-[#DCD2C4]/70 text-xs hover:text-[#F4F1EA] hover:border-[#F4F1EA]/30 transition cursor-pointer text-center"
-                  title="File issue or account deletion request"
-                >
-                  Help
-                </button>
-              </div>
-            </motion.div>
-          )}
-
-          {/* ── BOOK DROP-OFF POPUP MODAL ─────────────────────────────────────── */}
-          {activeModal === 'book' && (
-            <motion.div
-              key="modal-book"
-              initial={{ opacity: 0, scale: 0.94, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.94, y: 20 }}
-              transition={{ type: "spring", damping: 26, stiffness: 320 }}
-              onClick={(e) => e.stopPropagation()}
-              className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="book-modal-title"
-            >
-              <div
-                className="pointer-events-none absolute -top-24 -right-24 w-60 h-60 rounded-full bg-[#FF7A1A]/15 blur-3xl"
-                aria-hidden="true"
-              />
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveModal(null)
-                  setBookSuccess(null)
-                  setBookError(null)
-                }}
-                className="absolute top-5 right-5 z-30 p-2 rounded-full text-[#DCD2C4]/70 hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 border border-[#F4F1EA]/10 bg-black/60 backdrop-blur-md transition-colors cursor-pointer"
-                aria-label="Close booking popup"
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              {bookSuccess ? (
-                <div className="py-4 text-center flex flex-col items-center">
-                  <div className="w-14 h-14 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] mb-4">
-                    <CheckCircle2 className="w-8 h-8" />
-                  </div>
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#22C55E]/30 bg-[#22C55E]/10 text-[#22C55E] text-[10px] font-mono uppercase tracking-widest mb-3">
-                    LAUNDRY_ORDER RESERVED
-                  </span>
-                  <h3 className="text-2xl font-display font-extrabold text-[#F4F1EA] mb-2">
-                    Order Code #{bookSuccess.orderCode}
-                  </h3>
-                  
-                  {/* Order Details Grid */}
-                  <div className="my-3 p-3.5 rounded-2xl bg-black/60 border border-[#FF7A1A]/30 text-left w-full max-w-sm space-y-2 text-xs">
-                    <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Laundry Bag Tag (bag_id)</span>
-                      <span className="font-mono font-bold text-[#22C55E]">{bookSuccess.bagId}</span>
-                    </div>
-                    <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Selected Care (SERVICE)</span>
-                      <span className="font-medium text-[#F4F1EA]">{bookSuccess.serviceName}</span>
-                    </div>
-                    <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Item Count & Category</span>
-                      <span className="font-mono text-[#F4F1EA]">{bookSuccess.quantity} garments ({bookSuccess.itemCategory})</span>
-                    </div>
-                    <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Guaranteed Delivery</span>
-                      <span className="font-medium text-[#FF7A1A]">{bookSuccess.deliveryDate}</span>
-                    </div>
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-[#DCD2C4]/70">Payment / Subscription</span>
-                      <span className="font-mono font-bold text-[#FF7A1A]">{bookSuccess.paymentMode}</span>
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-[#DCD2C4]/80 max-w-sm mb-6 leading-relaxed">
-                    Tag your laundry bag with <strong className="text-[#FF7A1A]">#{bookSuccess.orderCode}</strong> and drop it at your Hostel Laundry Counter desk.
-                  </p>
-                  <div className="flex gap-3 w-full">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBookSuccess(null)
-                        setActiveModal('track')
-                      }}
-                      className="flex-1 py-3 rounded-full border border-[#FF7A1A]/30 bg-[#FF7A1A]/10 text-[#FF7A1A] text-xs font-semibold hover:bg-[#FF7A1A]/20 transition cursor-pointer"
-                    >
-                      Track Order #{bookSuccess.orderCode}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveModal(null)
-                        setBookSuccess(null)
-                      }}
-                      className="flex-1 py-3 rounded-full bg-[#F4F1EA] text-black text-xs font-display font-bold hover:bg-[#FF7A1A] transition shadow-md cursor-pointer"
-                    >
-                      Done
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div>
-                  <div className="mb-5 pr-8">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#FF7A1A]/30 bg-[#FF7A1A]/10 text-[#FF7A1A] text-[10px] font-mono uppercase tracking-widest mb-2.5">
-                      <ShoppingBag className="w-3 h-3" />
-                      LAUNDRY_ORDER · 24-HOUR TURNAROUND
-                    </div>
-                    <h2 id="book-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
-                      Book a Drop-off
-                    </h2>
-                    <p className="mt-1 text-xs text-[#DCD2C4]/70 leading-relaxed font-body">
-                      Select your fabric care service and drop your laundry bag at your hostel counter desk.
-                    </p>
-                  </div>
-
-                  {bookError && (
-                    <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">
-                      <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                      <span>{bookError}</span>
-                    </div>
-                  )}
-
-                  <form onSubmit={handleBookSubmit} className="space-y-3.5">
-                    {/* Student Bag Identification */}
-                    <div className="flex items-center justify-between p-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/10 text-xs">
-                      <div>
-                        <span className="text-[#DCD2C4]/60 text-[10px] font-mono uppercase block">Allocated Laundry Bag (bag_id)</span>
-                        <span className="font-mono font-bold text-[#22C55E]">{bookForm.bagId}</span>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-[#DCD2C4]/60 text-[10px] font-mono uppercase block">Residence</span>
-                        <span className="font-medium text-[#F4F1EA]">Hall 3 (Block B, 304)</span>
-                      </div>
-                    </div>
-
-                    {/* Care Service Selection (SERVICE) */}
-                    <div>
-                      <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        Fabric Care Service (SERVICE) *
-                      </label>
-                      <div className="grid grid-cols-2 gap-2">
-                        {[
-                          { id: 1, name: 'Wash & Fold', price: '₹49 / load', desc: 'Eco bio-wash cycle' },
-                          { id: 2, name: 'Tumble Dry & Fluff', price: '₹39 / load', desc: 'Gentle moisture extraction' },
-                          { id: 3, name: 'Steam Press & Iron', price: '₹29 / load', desc: 'Wrinkle-free crisp finish' },
-                          { id: 4, name: 'Express 12H Full Care', price: '₹99 / load', desc: 'Wash + Dry + Press priority' },
-                        ].map((s) => (
-                          <div
-                            key={s.id}
-                            onClick={() => setBookForm({ ...bookForm, serviceId: s.id })}
-                            className={`p-2.5 rounded-xl border text-xs cursor-pointer transition flex flex-col justify-between ${
-                              bookForm.serviceId === s.id
-                                ? 'border-[#FF7A1A] bg-[#FF7A1A]/10 text-[#F4F1EA]'
-                                : 'border-[#F4F1EA]/10 bg-[#141416] text-[#DCD2C4]/70 hover:border-[#F4F1EA]/30'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between mb-1">
-                              <span className="font-semibold">{s.name}</span>
-                              <span className="font-mono text-[#FF7A1A] font-bold text-[11px]">{s.price}</span>
-                            </div>
-                            <span className="text-[10px] text-[#A89F91]">{s.desc}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Item Category (ITEM) & Garment Count (total_count) */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Garment Category (ITEM)
-                        </label>
-                        <select
-                          value={bookForm.itemCategory}
-                          onChange={(e) => setBookForm({ ...bookForm, itemCategory: e.target.value })}
-                          className="w-full px-3 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
-                        >
-                          <option value="Daily Casuals & Tops">Daily Casuals & Tops</option>
-                          <option value="Trousers, Jeans & Formals">Trousers, Jeans & Formals</option>
-                          <option value="Bedding, Linens & Towels">Bedding, Linens & Towels</option>
-                          <option value="Delicates & Woolens">Delicates & Woolens</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Approx. Garments (total_count)
-                        </label>
-                        <div className="flex items-center bg-black/60 border border-[#F4F1EA]/15 rounded-xl p-1">
+                    {complaintSuccess ? (
+                      <div className="py-4 text-center flex flex-col items-center">
+                        <div className="w-12 h-12 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] mb-3">
+                          <CheckCircle2 className="w-7 h-7" />
+                        </div>
+                        <h3 className="text-2xl font-display font-extrabold text-[#F4F1EA] mb-2">
+                          Complaint Logged
+                        </h3>
+                        <div className="my-3 px-4 py-2.5 rounded-2xl bg-black/60 border border-[#FF7A1A]/30 text-center w-full max-w-xs">
+                          <span className="text-[11px] text-[#DCD2C4]/60 uppercase tracking-wider block">Ticket Reference</span>
+                          <span className="text-lg font-mono font-bold text-[#FF7A1A]">{complaintSuccess.ticketId}</span>
+                        </div>
+                        <p className="text-xs text-[#DCD2C4]/80 max-w-sm mb-6 leading-relaxed">
+                          {complaintSuccess.message}
+                        </p>
+                        <div className="flex gap-3 w-full">
                           <button
                             type="button"
-                            onClick={() => setBookForm({ ...bookForm, quantity: Math.max(1, bookForm.quantity - 1) })}
-                            className="w-8 h-8 rounded-lg bg-[#141416] text-[#F4F1EA] text-sm hover:bg-[#FF7A1A] hover:text-black transition cursor-pointer"
+                            onClick={() => {
+                              setComplaintSuccess(null)
+                              setComplaintForm({ ...EMPTY_COMPLAINT_FORM, bagId: profileData?.bag_id || '' })
+                            }}
+                            className="flex-1 py-3 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs font-semibold hover:border-[#FF7A1A]/40 transition cursor-pointer"
                           >
-                            -
+                            File Another
                           </button>
-                          <span className="flex-1 text-center font-mono font-bold text-sm text-[#F4F1EA]">
-                            {bookForm.quantity} pcs
-                          </span>
                           <button
                             type="button"
-                            onClick={() => setBookForm({ ...bookForm, quantity: bookForm.quantity + 1 })}
-                            className="w-8 h-8 rounded-lg bg-[#141416] text-[#F4F1EA] text-sm hover:bg-[#FF7A1A] hover:text-black transition cursor-pointer"
+                            onClick={closeModal}
+                            className="flex-1 py-3 rounded-full bg-[#F4F1EA] text-black text-xs font-display font-bold hover:bg-[#FF7A1A] transition shadow-md cursor-pointer"
                           >
-                            +
+                            Done
                           </button>
                         </div>
                       </div>
-                    </div>
-
-                    {/* Delivery & Payment Mode (DELIVERY & CUSTOMER_SUBSCRIPTION) */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    ) : (
                       <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Delivery Destination (DELIVERY)
-                        </label>
-                        <select
-                          value={bookForm.deliveryType}
-                          onChange={(e) => setBookForm({ ...bookForm, deliveryType: e.target.value })}
-                          className="w-full px-3 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
-                        >
-                          <option value="Hostel Counter Desk">Hostel Counter Desk</option>
-                          <option value="Campus Smart Locker">Campus Smart Locker</option>
-                          <option value="Hostel Room Drop">Hostel Room Drop</option>
-                        </select>
+                        <div className="mb-5 pr-8">
+                          <h2 id="complaint-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
+                            File a Service Issue
+                          </h2>
+                        </div>
+
+                        {profileData && (
+                          <div className="mb-4 px-3.5 py-2 rounded-xl bg-[#F4F1EA]/5 border border-[#F4F1EA]/10 flex items-center justify-between text-xs">
+                            <span className="text-[#DCD2C4]">
+                              Signed in: <strong className="text-[#F4F1EA]">{profileData.name}</strong> ({profileData.bag_id})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleLogout}
+                              className="text-[11px] font-mono text-[#FF7A1A] hover:underline cursor-pointer"
+                            >
+                              Switch account
+                            </button>
+                          </div>
+                        )}
+
+                        {complaintError && (
+                          <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                            <span>{complaintError}</span>
+                          </div>
+                        )}
+
+                        <form onSubmit={handleComplaintSubmit} className="space-y-3.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                                Order Code
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="6-digit code (optional)"
+                                value={complaintForm.orderCode}
+                                onChange={(e) => setComplaintForm({ ...complaintForm, orderCode: e.target.value })}
+                                className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                                Bag ID
+                              </label>
+                              <input
+                                type="text"
+                                readOnly={Boolean(profileData?.bag_id)}
+                                placeholder="Registered Bag ID (optional)"
+                                value={profileData?.bag_id || complaintForm.bagId}
+                                onChange={(e) => setComplaintForm({ ...complaintForm, bagId: e.target.value })}
+                                className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                              Residence *
+                            </label>
+                            <select
+                              required
+                              value={complaintForm.residenceName}
+                              onChange={(e) => setComplaintForm({ ...complaintForm, residenceName: e.target.value })}
+                              className={`w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer ${
+                                complaintForm.residenceName ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/50'
+                              }`}
+                            >
+                              <option value="" disabled>Select residence</option>
+                              {RESIDENCE_OPTIONS.map((r) => (
+                                <option key={r} value={r}>{r}</option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                              Issue Reason *
+                            </label>
+                            <select
+                              required
+                              value={complaintForm.issueType}
+                              onChange={(e) => setComplaintForm({ ...complaintForm, issueType: e.target.value })}
+                              className={`w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer ${
+                                complaintForm.issueType ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/50'
+                              }`}
+                            >
+                              <option value="" disabled>Select issue reason</option>
+                              {ISSUE_REASONS.map((reason) => (
+                                <option key={reason} value={reason}>{reason}</option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                              Description *
+                            </label>
+                            <textarea
+                              rows={3}
+                              required
+                              placeholder="Describe your garment issue..."
+                              value={complaintForm.description}
+                              onChange={(e) => setComplaintForm({ ...complaintForm, description: e.target.value })}
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition resize-none"
+                            />
+                          </div>
+
+                          <button
+                            type="submit"
+                            disabled={complaintSubmitting}
+                            className="w-full py-3 rounded-full bg-[#FF7A1A] hover:bg-[#ff8c38] text-black text-xs font-display font-bold shadow-[0_4px_20px_rgba(255,122,26,0.3)] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                          >
+                            {complaintSubmitting ? (
+                              <>
+                                <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
+                                <span>Submitting...</span>
+                              </>
+                            ) : (
+                              <>
+                                <span>Submit Complaint</span>
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </>
+                            )}
+                          </button>
+                        </form>
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Payment Mode (PAYMENT)
-                        </label>
-                        <select
-                          value={bookForm.paymentMode}
-                          onChange={(e) => setBookForm({ ...bookForm, paymentMode: e.target.value })}
-                          className="w-full px-3 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
-                        >
-                          <option value="subscription">Use Subscription (1 Cycle of 6 left) - ₹0</option>
-                          <option value="direct">Direct Counter UPI / Cash</option>
-                        </select>
-                      </div>
-                    </div>
+                    )}
+                  </motion.div>
+                )}
 
-                    <div>
-                      <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        Special Garment Instructions (remarks)
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Mild detergent only, cold wash shirts"
-                        value={bookForm.notes}
-                        onChange={(e) => setBookForm({ ...bookForm, notes: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition"
-                      />
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={bookSubmitting}
-                      className="w-full py-3 rounded-full bg-[#FF7A1A] hover:bg-[#ff8c38] text-black text-xs font-display font-bold shadow-[0_4px_20px_rgba(255,122,26,0.3)] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                    >
-                      {bookSubmitting ? (
-                        <>
-                          <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
-                          <span>Generating 6-Digit Order Code...</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>Confirm Drop-off & Generate 6-Digit Code</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </>
-                      )}
-                    </button>
-                  </form>
-                </div>
-              )}
-            </motion.div>
-          )}
-
-          {/* ── REGISTER POPUP MODAL ─────────────────────────────────────────── */}
-          {activeModal === 'register' && (
-            <motion.div
-              key="modal-register"
-              initial={{ opacity: 0, scale: 0.94, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.94, y: 20 }}
-              transition={{ type: "spring", damping: 26, stiffness: 320 }}
-              onClick={(e) => e.stopPropagation()}
-              className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="register-modal-title"
-            >
-              <div
-                className="pointer-events-none absolute -top-24 -right-24 w-60 h-60 rounded-full bg-[#FF7A1A]/15 blur-3xl"
-                aria-hidden="true"
-              />
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveModal(null)
-                  setRegisterSuccess(null)
-                  setRegisterError(null)
-                }}
-                className="absolute top-5 right-5 z-30 p-2 rounded-full text-[#DCD2C4]/70 hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 border border-[#F4F1EA]/10 bg-black/60 backdrop-blur-md transition-colors cursor-pointer"
-                aria-label="Close registration popup"
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              {registerSuccess ? (
-                <div className="py-4 text-center flex flex-col items-center">
-                  <div className="w-12 h-12 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] mb-3">
-                    <CheckCircle2 className="w-7 h-7" />
-                  </div>
-                  <h3 className="text-2xl font-display font-extrabold text-[#F4F1EA] mb-3">
-                    Welcome, {registerSuccess.name}
-                  </h3>
-
-                  {/* Allocation Card */}
-                  <div className="my-2 p-3.5 rounded-2xl bg-black/60 border border-[#FF7A1A]/30 text-left w-full max-w-sm space-y-2 text-xs">
-                    <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Email</span>
-                      <span className="font-mono text-[#DCD2C4]">{registerSuccess.email}</span>
-                    </div>
-                    <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Customer ID</span>
-                      <span className="font-mono font-bold text-[#FF7A1A]">{registerSuccess.customerId}</span>
-                    </div>
-                    <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Bag ID</span>
-                      <span className="font-mono font-bold text-[#22C55E]">{registerSuccess.bagId}</span>
-                    </div>
-                    <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Residence</span>
-                      <span className="font-medium text-[#F4F1EA]">{registerSuccess.campus} · {registerSuccess.residence}</span>
-                    </div>
-                    <div className="flex items-center justify-between pt-0.5">
-                      <span className="text-[#DCD2C4]/70">Subscription Plan</span>
-                      <span className="font-medium text-[#FF7A1A]">{registerSuccess.plan}</span>
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-[#DCD2C4]/70 mt-2 mb-5">
-                    Collect bag <span className="font-mono text-[#F4F1EA]">{registerSuccess.bagId}</span> at the hostel counter.
-                  </p>
-                  <div className="flex gap-3 w-full">
+                {/* ── PROFILE / ACCOUNT / STAFF DESK / SIGN-IN MODAL ────────── */}
+                {activeModal === 'profile' && (
+                  <motion.div
+                    key="modal-profile"
+                    initial={{ opacity: 0, scale: 0.94, y: 20 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.94, y: 20 }}
+                    transition={{ type: 'spring', damping: 26, stiffness: 320 }}
+                    onClick={(e) => e.stopPropagation()}
+                    className={`pointer-events-auto relative z-10 w-full ${staffSession ? 'max-w-2xl' : 'max-w-lg'} max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto`}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="profile-modal-title"
+                  >
                     <button
                       type="button"
-                      onClick={() => {
-                        setRegisterSuccess(null)
-                        setActiveModal('book')
-                      }}
-                      className="flex-1 py-3 rounded-full bg-[#FF7A1A] text-black text-xs font-display font-bold hover:bg-[#ff8c38] transition shadow-md cursor-pointer"
+                      onClick={closeModal}
+                      className="absolute top-5 right-5 z-30 p-2 rounded-full text-[#DCD2C4]/70 hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 border border-[#F4F1EA]/10 bg-black/60 transition-colors cursor-pointer"
+                      aria-label="Close account popup"
                     >
-                      Book Drop-off →
+                      <X className="w-5 h-5" />
                     </button>
+
+                    <div className="mb-5 pr-8">
+                      <h2 id="profile-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
+                        {staffSession ? 'Staff Counter Desk' : profileData ? 'My Account' : 'Sign In'}
+                      </h2>
+                    </div>
+
+                    {profileLoading ? (
+                      <div className="py-10 flex justify-center">
+                        <div className="w-6 h-6 border-2 border-[#FF7A1A] border-t-transparent rounded-full animate-spin" />
+                      </div>
+                    ) : staffSession ? (
+                      <div>
+                        <div className="p-4 rounded-2xl bg-black/60 border border-[#F4F1EA]/10 mb-4 flex items-center justify-between gap-4">
+                          <div className="flex items-center gap-3">
+                            <div className="w-11 h-11 rounded-xl bg-[#FF7A1A]/20 border border-[#FF7A1A]/40 flex items-center justify-center text-base font-display font-bold text-[#FF7A1A]">
+                              {getInitials(staffSession.name)}
+                            </div>
+                            <div>
+                              <h3 className="text-sm font-display font-bold text-[#F4F1EA]">{staffSession.name}</h3>
+                              <p className="text-[11px] font-mono text-[#FF7A1A]">{staffSession.role} Account</p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleLogout}
+                            className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-full border border-red-500/30 text-red-400 text-xs hover:bg-red-500/10 transition cursor-pointer"
+                          >
+                            <LogOut className="w-3.5 h-3.5" />
+                            <span>Sign Out</span>
+                          </button>
+                        </div>
+
+                        <div className="flex gap-2 mb-4 border-b border-[#F4F1EA]/10 pb-3">
+                          {[
+                            { id: 'queue', label: `Order Queue (${staffOrders.length})` },
+                            { id: 'complaints', label: `Complaints (${staffComplaints.length})` },
+                          ].map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => setStaffTab(t.id)}
+                              className={`px-3.5 py-1.5 rounded-full text-xs font-mono transition cursor-pointer ${
+                                staffTab === t.id
+                                  ? 'bg-[#FF7A1A] text-black font-bold'
+                                  : 'bg-[#141416] text-[#DCD2C4]/70 hover:text-[#F4F1EA]'
+                              }`}
+                            >
+                              {t.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {staffActionError && (
+                          <div className="mb-3 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                            <span>{staffActionError}</span>
+                          </div>
+                        )}
+
+                        {staffTab === 'queue' ? (
+                          <div className="space-y-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              <input
+                                type="text"
+                                placeholder="Search order code, Bag ID, or name..."
+                                value={staffOrderFilter.q}
+                                onChange={(e) => {
+                                  const next = { ...staffOrderFilter, q: e.target.value }
+                                  setStaffOrderFilter(next)
+                                  loadStaffPortalData(next)
+                                }}
+                                className="px-3 py-2 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A]"
+                              />
+                              <select
+                                value={staffOrderFilter.status}
+                                onChange={(e) => {
+                                  const next = { ...staffOrderFilter, status: e.target.value }
+                                  setStaffOrderFilter(next)
+                                  loadStaffPortalData(next)
+                                }}
+                                className="px-3 py-2 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] cursor-pointer"
+                              >
+                                <option value="">All statuses</option>
+                                {['Created', 'Pending', 'Accepted', 'Ready', 'Delivered', 'Reverted'].map((st) => (
+                                  <option key={st} value={st}>{st}</option>
+                                ))}
+                              </select>
+                            </div>
+
+                            {staffOrders.length > 0 ? (
+                              <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                                {staffOrders.map((ord) => {
+                                  const nextOptions = STAFF_NEXT_STATUS[ord.status] || []
+                                  const visibleOptions = staffSession.role === 'Delivery'
+                                    ? nextOptions.filter((s) => s === 'Delivered')
+                                    : nextOptions
+                                  return (
+                                    <div key={ord.order_code} className="p-3 rounded-xl bg-[#141416] border border-[#F4F1EA]/10 text-xs space-y-2">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div>
+                                          <span className="font-mono font-bold text-[#FF7A1A]">#{ord.order_code}</span>
+                                          <span className="mx-1.5 text-[#A89F91]">·</span>
+                                          <span className="font-semibold text-[#F4F1EA]">{ord.customer}</span>
+                                          <span className="ml-2 font-mono text-[10px] text-[#22C55E]">{ord.bag_id}</span>
+                                        </div>
+                                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FF7A1A]/15 text-[#FF7A1A]">
+                                          {ord.status}
+                                        </span>
+                                      </div>
+                                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#A89F91]">
+                                        <span>{ord.residence_name} · {ord.total_count} pcs</span>
+                                        <div className="flex flex-wrap gap-1.5">
+                                          {visibleOptions.map((nxt) => (
+                                            <button
+                                              key={nxt}
+                                              type="button"
+                                              onClick={() => handleStaffOrderAdvance(ord.order_code, nxt)}
+                                              className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-bold transition cursor-pointer ${
+                                                nxt === 'Reverted'
+                                                  ? 'border border-red-500/40 text-red-400 hover:bg-red-500/10'
+                                                  : 'bg-[#F4F1EA] text-black hover:bg-[#FF7A1A]'
+                                              }`}
+                                            >
+                                              Mark {nxt}
+                                            </button>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            ) : (
+                              <div className="p-4 rounded-xl bg-[#141416] text-xs text-[#A89F91] font-mono text-center">
+                                No matching orders in queue.
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                            {staffComplaints.length > 0 ? staffComplaints.map((cp) => (
+                              <div key={cp.complaint_id} className="p-3 rounded-xl bg-[#141416] border border-[#F4F1EA]/10 text-xs space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono font-bold text-[#FF7A1A]">{cp.ticket_code}</span>
+                                  <select
+                                    value={cp.status}
+                                    onChange={(e) => handleStaffComplaintStatus(cp.complaint_id, e.target.value)}
+                                    className="px-2 py-1 rounded-lg bg-black border border-[#F4F1EA]/15 text-[10px] font-mono text-[#F4F1EA] cursor-pointer"
+                                  >
+                                    {['Pending', 'In Review', 'Resolved', 'Closed'].map((st) => (
+                                      <option key={st} value={st}>{st}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <p className="font-semibold text-[#F4F1EA]">{cp.issue_type}</p>
+                                <p className="text-[#DCD2C4]/75 text-[11px]">{cp.description}</p>
+                                <p className="text-[10px] font-mono text-[#A89F91]">
+                                  {cp.customer_name || 'Guest'} {cp.bag_id ? `(${cp.bag_id})` : ''} {cp.residence_name ? `· ${cp.residence_name}` : ''} {cp.order_code ? `· Order #${cp.order_code}` : ''}
+                                </p>
+                              </div>
+                            )) : (
+                              <div className="p-4 rounded-xl bg-[#141416] text-xs text-[#A89F91] font-mono text-center">
+                                No complaints filed.
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ) : profileData ? (
+                      <>
+                        <div className="p-4 rounded-2xl bg-black/60 border border-[#F4F1EA]/10 mb-4 flex items-center gap-4">
+                          <div className="w-12 h-12 rounded-2xl bg-[#FF7A1A]/20 border border-[#FF7A1A]/40 flex items-center justify-center text-lg font-display font-bold text-[#FF7A1A]">
+                            {getInitials(profileData.name)}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2">
+                              <h3 className="text-base font-display font-bold text-[#F4F1EA] truncate">{profileData.name}</h3>
+                              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/30 text-[#22C55E]">
+                                {profileData.account_status}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#DCD2C4]/70 font-mono mt-0.5">
+                              ID: #{profileData.customer_id}{profileData.roll_number ? ` · Roll: ${profileData.roll_number}` : ''}
+                            </p>
+                            <div className="flex items-center gap-2 mt-1 text-[11px] text-[#FF7A1A]">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] animate-pulse" />
+                              <span className="font-mono font-bold">Bag ID: {profileData.bag_id}</span>
+                              <span className="text-[#A89F91]">· {profileData.campus} ({profileData.residence})</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {homeData?.quota && (
+                          <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#18181B] to-[#0E0E10] border border-[#FF7A1A]/30 mb-4">
+                            <div className="flex items-center justify-between mb-2">
+                              <div className="flex items-center gap-1.5">
+                                <Sparkles className="w-3.5 h-3.5 text-[#FF7A1A]" />
+                                <span className="text-xs font-display font-bold text-[#F4F1EA]">{homeData.quota.plan_name}</span>
+                              </div>
+                              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FF7A1A]/15 border border-[#FF7A1A]/40 text-[#FF7A1A]">
+                                {homeData.quota.cycles_total === null ? 'Unlimited' : `${homeData.quota.cycles_left} Cycles Left`}
+                              </span>
+                            </div>
+                            {homeData.quota.cycles_total !== null && (
+                              <div className="w-full bg-black/60 rounded-full h-2 mb-2 overflow-hidden border border-[#F4F1EA]/10">
+                                <div
+                                  className="bg-[#FF7A1A] h-full rounded-full transition-all"
+                                  style={{ width: `${Math.min(100, Math.round((homeData.quota.cycles_used / homeData.quota.cycles_total) * 100))}%` }}
+                                />
+                              </div>
+                            )}
+                            <div className="flex items-center justify-between text-[10px] font-mono text-[#DCD2C4]/70">
+                              <span>
+                                {homeData.quota.cycles_total === null
+                                  ? `Cycles used: ${homeData.quota.cycles_used} (Free)`
+                                  : `Cycles used: ${homeData.quota.cycles_used} / ${homeData.quota.cycles_total}`}
+                              </span>
+                              <span>Valid until: {String(homeData.quota.end_date).slice(0, 10)}</span>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex gap-1.5 mb-4 border-b border-[#F4F1EA]/10 pb-3">
+                          {[
+                            { id: 'orders', label: 'My Orders' },
+                            {
+                              id: 'inbox',
+                              label: `Inbox${myNotifications.filter((n) => !n.is_read).length ? ` (${myNotifications.filter((n) => !n.is_read).length})` : ''}`,
+                            },
+                            { id: 'settings', label: 'Settings' },
+                          ].map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => setAccountTab(t.id)}
+                              className={`flex-1 py-1.5 rounded-full text-xs font-mono transition cursor-pointer ${
+                                accountTab === t.id
+                                  ? 'bg-[#FF7A1A] text-black font-bold'
+                                  : 'bg-[#141416] text-[#DCD2C4]/70 hover:text-[#F4F1EA]'
+                              }`}
+                            >
+                              {t.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {accountTab === 'orders' && (
+                          <div className="mb-5 space-y-2.5">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                placeholder="Search order code..."
+                                value={orderFilter.q}
+                                onChange={(e) => {
+                                  const next = { ...orderFilter, q: e.target.value }
+                                  setOrderFilter(next)
+                                  loadCustomerPortalData(next)
+                                }}
+                                className="px-3 py-2 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] font-mono"
+                              />
+                              <select
+                                value={orderFilter.status}
+                                onChange={(e) => {
+                                  const next = { ...orderFilter, status: e.target.value }
+                                  setOrderFilter(next)
+                                  loadCustomerPortalData(next)
+                                }}
+                                className="px-3 py-2 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] cursor-pointer"
+                              >
+                                <option value="">All statuses</option>
+                                {['Created', 'Pending', 'Accepted', 'Ready', 'Delivered', 'Reverted'].map((st) => (
+                                  <option key={st} value={st}>{st}</option>
+                                ))}
+                              </select>
+                            </div>
+
+                            {myOrders.length > 0 ? (
+                              <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                                {myOrders.map((ord) => (
+                                  <button
+                                    key={ord.order_code}
+                                    type="button"
+                                    onClick={() => {
+                                      setTrackOrderCode(ord.order_code)
+                                      setActiveModal('track')
+                                    }}
+                                    className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/5 text-xs hover:border-[#FF7A1A]/40 transition cursor-pointer"
+                                  >
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-mono text-[#FF7A1A] font-bold">#{ord.order_code}</span>
+                                      <span className="text-[10px] text-[#A89F91] font-mono">({ord.total_count} items)</span>
+                                    </div>
+                                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FF7A1A]/15 text-[#FF7A1A]">
+                                      {ord.status}
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="p-3 rounded-xl bg-[#141416] border border-[#F4F1EA]/5 text-xs text-[#A89F91] font-mono text-center">
+                                No orders found.
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {accountTab === 'inbox' && (
+                          <div className="mb-5 space-y-3 max-h-60 overflow-y-auto pr-1">
+                            <div>
+                              <div className="flex items-center justify-between mb-1.5">
+                                <span className="text-[10px] font-mono uppercase text-[#DCD2C4]/70 flex items-center gap-1.5">
+                                  <Bell className="w-3 h-3 text-[#FF7A1A]" />
+                                  Order Updates
+                                </span>
+                                {myNotifications.some((n) => !n.is_read) && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await markAllNotificationsRead().catch(() => {})
+                                      loadCustomerPortalData(orderFilter)
+                                    }}
+                                    className="text-[10px] font-mono text-[#FF7A1A] hover:underline cursor-pointer"
+                                  >
+                                    Mark all read
+                                  </button>
+                                )}
+                              </div>
+                              {myNotifications.length > 0 ? (
+                                <div className="space-y-1.5">
+                                  {myNotifications.map((n) => (
+                                    <div
+                                      key={n.notification_id}
+                                      className={`p-2.5 rounded-xl border text-xs ${
+                                        n.is_read
+                                          ? 'bg-[#141416] border-[#F4F1EA]/5 text-[#DCD2C4]/70'
+                                          : 'bg-[#FF7A1A]/10 border-[#FF7A1A]/30 text-[#F4F1EA]'
+                                      }`}
+                                    >
+                                      <p className="font-semibold text-[11px]">{n.title}</p>
+                                      <p className="text-[11px] text-[#A89F91]">{n.message}</p>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="p-2.5 rounded-xl bg-[#141416] text-xs text-[#A89F91] font-mono text-center">
+                                  No notifications yet.
+                                </div>
+                              )}
+                            </div>
+
+                            <div>
+                              <span className="text-[10px] font-mono uppercase text-[#DCD2C4]/70 block mb-1.5">
+                                My Complaints
+                              </span>
+                              {myComplaints.length > 0 ? (
+                                <div className="space-y-1.5">
+                                  {myComplaints.map((cp) => (
+                                    <div key={cp.complaint_id} className="p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/5 text-xs">
+                                      <div className="flex items-center justify-between">
+                                        <span className="font-mono font-bold text-[#FF7A1A]">{cp.ticket_code}</span>
+                                        <span className="text-[10px] font-mono text-[#22C55E]">{cp.status}</span>
+                                      </div>
+                                      <p className="text-[11px] text-[#F4F1EA] mt-0.5">{cp.issue_type}</p>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="p-2.5 rounded-xl bg-[#141416] text-xs text-[#A89F91] font-mono text-center">
+                                  No complaints filed.
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {accountTab === 'settings' && (
+                          <form onSubmit={handleSaveProfileSettings} className="mb-5 space-y-2.5 text-xs">
+                            {profileSaveErr && (
+                              <div className="px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400">
+                                {profileSaveErr}
+                              </div>
+                            )}
+                            {profileSaveMsg && (
+                              <div className="px-3 py-2 rounded-xl bg-[#22C55E]/10 border border-[#22C55E]/30 text-[#22C55E]">
+                                {profileSaveMsg}
+                              </div>
+                            )}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              <div>
+                                <label className="block text-[10px] font-mono uppercase text-[#DCD2C4]/70 mb-1">Full Name</label>
+                                <input
+                                  type="text"
+                                  required
+                                  value={editProfileForm.name}
+                                  onChange={(e) => setEditProfileForm({ ...editProfileForm, name: e.target.value })}
+                                  className="w-full px-3 py-2 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] focus:outline-none focus:border-[#FF7A1A]"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-mono uppercase text-[#DCD2C4]/70 mb-1">Phone</label>
+                                <input
+                                  type="tel"
+                                  required
+                                  value={editProfileForm.phone}
+                                  onChange={(e) => setEditProfileForm({ ...editProfileForm, phone: e.target.value })}
+                                  className="w-full px-3 py-2 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] focus:outline-none focus:border-[#FF7A1A] font-mono"
+                                />
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              <div>
+                                <label className="block text-[10px] font-mono uppercase text-[#DCD2C4]/70 mb-1">Campus</label>
+                                <select
+                                  value={editProfileForm.campusName}
+                                  onChange={(e) => setEditProfileForm({ ...editProfileForm, campusName: e.target.value })}
+                                  className="w-full px-3 py-2 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] cursor-pointer"
+                                >
+                                  <option value="" disabled>Select campus</option>
+                                  {CAMPUS_OPTIONS.map((c) => <option key={c} value={c}>{c}</option>)}
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-mono uppercase text-[#DCD2C4]/70 mb-1">Residence</label>
+                                <select
+                                  value={editProfileForm.residenceName}
+                                  onChange={(e) => setEditProfileForm({ ...editProfileForm, residenceName: e.target.value })}
+                                  className="w-full px-3 py-2 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] cursor-pointer"
+                                >
+                                  <option value="" disabled>Select residence</option>
+                                  {RESIDENCE_OPTIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+                                </select>
+                              </div>
+                            </div>
+                            <div className="flex items-center justify-between pt-1">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const reason = window.prompt('Optional reason for requesting account deletion:')
+                                  if (reason === null) return
+                                  try {
+                                    await requestAccountDeletion(reason)
+                                    await loadSession()
+                                    setProfileSaveMsg('Account deletion request submitted for admin review.')
+                                  } catch (err) {
+                                    setProfileSaveErr(err.message || 'Could not submit request.')
+                                  }
+                                }}
+                                className="text-[11px] font-mono text-red-400 hover:underline cursor-pointer"
+                              >
+                                Request Account Deletion
+                              </button>
+                              <button
+                                type="submit"
+                                disabled={profileSaving}
+                                className="px-4 py-2 rounded-full bg-[#FF7A1A] text-black font-display font-bold hover:bg-[#ff8c38] transition cursor-pointer disabled:opacity-50"
+                              >
+                                {profileSaving ? 'Saving...' : 'Save Changes'}
+                              </button>
+                            </div>
+                          </form>
+                        )}
+
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveModal('book')}
+                            className="flex-1 py-2.5 rounded-full bg-[#F4F1EA] text-black text-xs font-display font-bold hover:bg-[#FF7A1A] transition cursor-pointer text-center"
+                          >
+                            Book Drop-off
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveModal('complaint')}
+                            className="py-2.5 px-4 rounded-full border border-[#F4F1EA]/15 text-[#DCD2C4]/80 text-xs hover:text-[#F4F1EA] transition cursor-pointer"
+                          >
+                            Complaint
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleLogout}
+                            className="inline-flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-full border border-red-500/30 text-red-400 text-xs hover:bg-red-500/10 transition cursor-pointer"
+                          >
+                            <LogOut className="w-3.5 h-3.5" />
+                            <span>Sign Out</span>
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <div>
+                        <div className="flex gap-2 mb-4 p-1 rounded-full bg-black/60 border border-[#F4F1EA]/10">
+                          {[
+                            { id: 'customer', label: 'Customer' },
+                            { id: 'staff', label: 'Staff Counter' },
+                          ].map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => {
+                                setLoginMode(m.id)
+                                setLoginError(null)
+                              }}
+                              className={`flex-1 py-1.5 rounded-full text-xs font-mono transition cursor-pointer ${
+                                loginMode === m.id
+                                  ? 'bg-[#FF7A1A] text-black font-bold'
+                                  : 'text-[#DCD2C4]/70 hover:text-[#F4F1EA]'
+                              }`}
+                            >
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {loginError && (
+                          <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                            <span>{loginError}</span>
+                          </div>
+                        )}
+
+                        <form onSubmit={handleLoginSubmit} className="space-y-3.5">
+                          <div>
+                            <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                              {loginMode === 'staff' ? 'Staff Email *' : 'University Email *'}
+                            </label>
+                            <input
+                              type="email"
+                              required
+                              placeholder={loginMode === 'staff' ? 'Enter staff email' : 'Enter university email'}
+                              value={loginForm.email}
+                              onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                              Password *
+                            </label>
+                            <input
+                              type="password"
+                              required
+                              placeholder="Enter your password"
+                              value={loginForm.password}
+                              onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition"
+                            />
+                          </div>
+
+                          <button
+                            type="submit"
+                            disabled={loginSubmitting}
+                            className="w-full py-3 rounded-full bg-[#FF7A1A] hover:bg-[#ff8c38] text-black text-xs font-display font-bold transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                          >
+                            {loginSubmitting ? (
+                              <>
+                                <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
+                                <span>Signing in...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Lock className="w-3.5 h-3.5" />
+                                <span>Sign In</span>
+                              </>
+                            )}
+                          </button>
+                        </form>
+
+                        {loginMode === 'customer' && (
+                          <div className="mt-4 pt-4 border-t border-[#F4F1EA]/10 text-center">
+                            <button
+                              type="button"
+                              onClick={() => setActiveModal('register')}
+                              className="text-xs text-[#DCD2C4]/70 hover:text-[#FF7A1A] underline underline-offset-4 cursor-pointer"
+                            >
+                              New user? Register with university email
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </motion.div>
+                )}
+
+                {/* ── BOOK DROP-OFF MODAL ───────────────────────────────────── */}
+                {activeModal === 'book' && (
+                  <motion.div
+                    key="modal-book"
+                    initial={{ opacity: 0, scale: 0.94, y: 20 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.94, y: 20 }}
+                    transition={{ type: 'spring', damping: 26, stiffness: 320 }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="book-modal-title"
+                  >
                     <button
                       type="button"
-                      onClick={() => {
-                        setActiveModal(null)
-                        setRegisterSuccess(null)
-                      }}
-                      className="flex-1 py-3 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs font-semibold hover:border-[#FF7A1A]/40 transition cursor-pointer"
+                      onClick={closeModal}
+                      className="absolute top-5 right-5 z-30 p-2 rounded-full text-[#DCD2C4]/70 hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 border border-[#F4F1EA]/10 bg-black/60 transition-colors cursor-pointer"
+                      aria-label="Close booking popup"
                     >
-                      Done
+                      <X className="w-5 h-5" />
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <div>
-                  <div className="mb-5 pr-8">
-                    <h2 id="register-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
-                      Register
-                    </h2>
-                  </div>
 
-                  {registerError && (
-                    <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-start gap-2">
-                      <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                      <span>{registerError}</span>
-                    </div>
-                  )}
+                    {bookSuccess ? (
+                      <div className="py-4 text-center flex flex-col items-center">
+                        <div className="w-12 h-12 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] mb-3">
+                          <CheckCircle2 className="w-7 h-7" />
+                        </div>
+                        <h3 className="text-2xl font-display font-extrabold text-[#F4F1EA] mb-3">
+                          Order #{bookSuccess.orderCode}
+                        </h3>
 
-                  {/* ── UNIVERSITY EMAIL REGISTRATION FORM ──────────────────────── */}
-                  <form onSubmit={handleRegisterSubmit} className="space-y-3">
-                    <div>
-                      <label htmlFor="register-university-email" className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        University Email *
-                      </label>
-                      <input
-                        id="register-university-email"
-                        type="email"
-                        required
-                        placeholder="student@university.edu"
-                        value={registerForm.email}
-                        onChange={(e) => {
-                          setRegisterForm({ ...registerForm, email: e.target.value })
-                          if (registerError) setRegisterError(null)
-                        }}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
-                      />
-                    </div>
+                        <div className="my-2 p-3.5 rounded-2xl bg-black/60 border border-[#FF7A1A]/30 text-left w-full max-w-sm space-y-2 text-xs">
+                          <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
+                            <span className="text-[#DCD2C4]/70">Bag ID</span>
+                            <span className="font-mono font-bold text-[#22C55E]">{bookSuccess.bagId}</span>
+                          </div>
+                          <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
+                            <span className="text-[#DCD2C4]/70">Service</span>
+                            <span className="font-medium text-[#F4F1EA]">{bookSuccess.serviceName}</span>
+                          </div>
+                          <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10 gap-3">
+                            <span className="text-[#DCD2C4]/70">Items</span>
+                            <span className="font-mono text-[#F4F1EA] text-right">{bookSuccess.totalCount} ({bookSuccess.itemName})</span>
+                          </div>
+                          <div className="flex items-center justify-between pt-0.5">
+                            <span className="text-[#DCD2C4]/70">Cycle</span>
+                            <span className="font-mono font-bold text-[#FF7A1A]">{bookSuccess.paymentLabel}</span>
+                          </div>
+                        </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Full Name *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          placeholder="Heramb Sharma"
-                          value={registerForm.name}
-                          onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition"
-                        />
+                        <div className="flex gap-2.5 w-full mt-5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTrackOrderCode(bookSuccess.orderCode)
+                              setBookSuccess(null)
+                              setActiveModal('track')
+                            }}
+                            className="flex-1 py-3 rounded-full border border-[#FF7A1A]/30 bg-[#FF7A1A]/10 text-[#FF7A1A] text-xs font-semibold hover:bg-[#FF7A1A]/20 transition cursor-pointer"
+                          >
+                            Track #{bookSuccess.orderCode}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBookSuccess(null)
+                              setBookForm({ ...EMPTY_BOOK_FORM, bagId: profileData?.bag_id || '' })
+                            }}
+                            className="flex-1 py-3 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs font-semibold hover:border-[#FF7A1A]/40 transition cursor-pointer"
+                          >
+                            New Order
+                          </button>
+                          <button
+                            type="button"
+                            onClick={closeModal}
+                            className="flex-1 py-3 rounded-full bg-[#F4F1EA] text-black text-xs font-display font-bold hover:bg-[#FF7A1A] transition shadow-md cursor-pointer"
+                          >
+                            Done
+                          </button>
+                        </div>
                       </div>
+                    ) : (
                       <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Roll Number
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="2025BTECH041"
-                          value={registerForm.rollNumber}
-                          onChange={(e) => setRegisterForm({ ...registerForm, rollNumber: e.target.value })}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
-                        />
+                        <div className="mb-5 pr-8">
+                          <h2 id="book-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
+                            Book a Drop-off
+                          </h2>
+                        </div>
+
+                        {profileData && (
+                          <div className="mb-4 px-3.5 py-2 rounded-xl bg-[#F4F1EA]/5 border border-[#F4F1EA]/10 flex items-center justify-between text-xs">
+                            <span className="text-[#DCD2C4]">
+                              Booking as <strong className="text-[#F4F1EA]">{profileData.name}</strong> ({profileData.bag_id})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleLogout}
+                              className="text-[11px] font-mono text-[#FF7A1A] hover:underline cursor-pointer"
+                            >
+                              Switch account
+                            </button>
+                          </div>
+                        )}
+
+                        {bookError && (
+                          <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                            <span>{bookError}</span>
+                          </div>
+                        )}
+
+                        <form onSubmit={handleBookSubmit} className="space-y-3.5">
+                          <div>
+                            <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                              Registered Bag ID *
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              readOnly={Boolean(profileData?.bag_id)}
+                              placeholder="Enter your registered Bag ID"
+                              value={profileData?.bag_id || bookForm.bagId}
+                              onChange={(e) => setBookForm({ ...bookForm, bagId: e.target.value })}
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                              Care Service *
+                            </label>
+                            {services && services.length > 0 ? (
+                              <div className="grid grid-cols-2 gap-2">
+                                {services.map((s) => (
+                                  <button
+                                    key={s.service_id}
+                                    type="button"
+                                    onClick={() => setBookForm({ ...bookForm, serviceId: s.service_id })}
+                                    className={`p-2.5 rounded-xl border text-xs cursor-pointer transition flex flex-col justify-between text-left ${
+                                      Number(bookForm.serviceId) === s.service_id
+                                        ? 'border-[#FF7A1A] bg-[#FF7A1A]/10 text-[#F4F1EA]'
+                                        : 'border-[#F4F1EA]/10 bg-[#141416] text-[#DCD2C4]/70 hover:border-[#F4F1EA]/30'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between mb-1 w-full">
+                                      <span className="font-semibold">{s.service_name}</span>
+                                      <span className="font-mono text-[#FF7A1A] font-bold text-[11px]">{s.price}</span>
+                                    </div>
+                                    <span className="text-[10px] text-[#A89F91] line-clamp-1">{s.description}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="p-3 rounded-xl bg-[#141416] border border-[#F4F1EA]/10 text-xs font-mono text-[#A89F91]">
+                                Connect backend to load care services.
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                            <div className="sm:col-span-6">
+                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                                Garment Item *
+                              </label>
+                              <select
+                                required={bookForm.basket.length === 0}
+                                value={bookForm.itemId}
+                                onChange={(e) => setBookForm({ ...bookForm, itemId: Number(e.target.value) })}
+                                className={`w-full px-3 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer ${
+                                  bookForm.itemId ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/50'
+                                }`}
+                              >
+                                <option value="" disabled>Select garment item</option>
+                                {itemsCatalog.map((it) => (
+                                  <option key={it.item_id} value={it.item_id}>
+                                    {it.item_name} ({it.category})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="sm:col-span-3">
+                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                                Qty *
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={100}
+                                required={bookForm.basket.length === 0}
+                                placeholder="Qty"
+                                value={bookForm.quantity}
+                                onChange={(e) => setBookForm({ ...bookForm, quantity: e.target.value })}
+                                className="w-full px-3 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                              />
+                            </div>
+                            <div className="sm:col-span-3">
+                              <button
+                                type="button"
+                                onClick={handleAddToBasket}
+                                className="w-full py-2.5 px-3 rounded-xl border border-[#FF7A1A]/40 bg-[#FF7A1A]/10 text-[#FF7A1A] text-xs font-mono font-bold hover:bg-[#FF7A1A] hover:text-black transition flex items-center justify-center gap-1 cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Add</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {bookForm.basket.length > 0 && (
+                            <div className="p-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/10 space-y-1.5">
+                              <span className="text-[10px] font-mono uppercase text-[#A89F91] block">
+                                Laundry Bag Items ({bookForm.basket.reduce((acc, b) => acc + b.quantity, 0)} total pcs)
+                              </span>
+                              <div className="space-y-1">
+                                {bookForm.basket.map((b, idx) => (
+                                  <div key={`${b.item_id}-${b.service_id}`} className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg bg-[#141416]">
+                                    <span className="text-[#F4F1EA]">
+                                      <strong className="font-mono text-[#FF7A1A]">{b.quantity}×</strong> {b.item_name}{' '}
+                                      <span className="text-[#A89F91]">({b.service_name})</span>
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveBasketItem(idx)}
+                                      className="text-[#DCD2C4]/60 hover:text-red-400 cursor-pointer"
+                                      aria-label={`Remove ${b.item_name}`}
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                                Delivery *
+                              </label>
+                              <select
+                                required
+                                value={bookForm.deliveryType}
+                                onChange={(e) => setBookForm({ ...bookForm, deliveryType: e.target.value })}
+                                className={`w-full px-3 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer ${
+                                  bookForm.deliveryType ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/50'
+                                }`}
+                              >
+                                <option value="" disabled>Select delivery option</option>
+                                {DELIVERY_OPTIONS.map((d) => (
+                                  <option key={d} value={d}>{d}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                                Payment Mode *
+                              </label>
+                              <select
+                                required
+                                value={bookForm.paymentMode}
+                                onChange={(e) => setBookForm({ ...bookForm, paymentMode: e.target.value })}
+                                className={`w-full px-3 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer ${
+                                  bookForm.paymentMode ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/50'
+                                }`}
+                              >
+                                <option value="" disabled>Select payment mode</option>
+                                <option value="subscription">
+                                  {homeData?.quota
+                                    ? (homeData.quota.cycles_total === null
+                                      ? 'Use Subscription (Unlimited)'
+                                      : `Use Subscription (${homeData.quota.cycles_left} left)`)
+                                    : 'Use Subscription Plan'}
+                                </option>
+                                <option value="direct">Direct Counter / UPI</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                              Notes
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="Optional garment instructions"
+                              value={bookForm.notes}
+                              onChange={(e) => setBookForm({ ...bookForm, notes: e.target.value })}
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition"
+                            />
+                          </div>
+
+                          <button
+                            type="submit"
+                            disabled={bookSubmitting}
+                            className="w-full py-3 rounded-full bg-[#FF7A1A] hover:bg-[#ff8c38] text-black text-xs font-display font-bold shadow-[0_4px_20px_rgba(255,122,26,0.3)] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                          >
+                            {bookSubmitting ? (
+                              <>
+                                <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
+                                <span>Submitting Order...</span>
+                              </>
+                            ) : (
+                              <>
+                                <span>Confirm Drop-off</span>
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </>
+                            )}
+                          </button>
+                        </form>
                       </div>
-                    </div>
+                    )}
+                  </motion.div>
+                )}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Phone *
-                        </label>
-                        <input
-                          type="tel"
-                          required
-                          placeholder="+91 98765 43210"
-                          value={registerForm.phone}
-                          onChange={(e) => setRegisterForm({ ...registerForm, phone: e.target.value })}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Campus
-                        </label>
-                        <select
-                          value={registerForm.campusName}
-                          onChange={(e) => setRegisterForm({ ...registerForm, campusName: e.target.value })}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
-                        >
-                          <option value="Main Campus">Main Campus</option>
-                          <option value="Off Campus">Off Campus</option>
-                          <option value="HSB">HSB</option>
-                          <option value="Staff">Staff</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        Residence
-                      </label>
-                      <select
-                        value={registerForm.residenceName}
-                        onChange={(e) => setRegisterForm({ ...registerForm, residenceName: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
-                      >
-                        <option value="Boys Hostel 1">Boys Hostel 1</option>
-                        <option value="Boys Hostel 2">Boys Hostel 2</option>
-                        <option value="Girls Hostel 1">Girls Hostel 1</option>
-                        <option value="Girls Hostel 2">Girls Hostel 2</option>
-                        <option value="2BHK">2BHK</option>
-                        <option value="3BHK">3BHK</option>
-                        <option value="MDC">MDC</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        Subscription Plan
-                      </label>
-                      <select
-                        value={registerForm.planId}
-                        onChange={(e) => setRegisterForm({ ...registerForm, planId: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
-                      >
-                        <option value="Student — 30 cycles per year">Student — 30 cycles per year</option>
-                        <option value="Staff — Free (Unlimited cycles)">Staff — Free (Unlimited cycles)</option>
-                      </select>
-                    </div>
-
+                {/* ── REGISTER MODAL ────────────────────────────────────────── */}
+                {activeModal === 'register' && (
+                  <motion.div
+                    key="modal-register"
+                    initial={{ opacity: 0, scale: 0.94, y: 20 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.94, y: 20 }}
+                    transition={{ type: 'spring', damping: 26, stiffness: 320 }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="register-modal-title"
+                  >
                     <button
-                      type="submit"
-                      disabled={registerSubmitting}
-                      className="w-full py-3 rounded-full bg-[#FF7A1A] hover:bg-[#ff8c38] text-black text-xs font-display font-bold shadow-[0_4px_20px_rgba(255,122,26,0.3)] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
+                      type="button"
+                      onClick={closeModal}
+                      className="absolute top-5 right-5 z-30 p-2 rounded-full text-[#DCD2C4]/70 hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 border border-[#F4F1EA]/10 bg-black/60 transition-colors cursor-pointer"
+                      aria-label="Close registration popup"
                     >
-                      {registerSubmitting ? (
-                        <>
-                          <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
-                          <span>Registering...</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>Register</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </>
-                      )}
+                      <X className="w-5 h-5" />
                     </button>
-                  </form>
-                </div>
-              )}
-            </motion.div>
-          )}
+
+                    {registerSuccess ? (
+                      <div className="py-4 text-center flex flex-col items-center">
+                        <div className="w-12 h-12 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] mb-3">
+                          <CheckCircle2 className="w-7 h-7" />
+                        </div>
+                        <h3 className="text-2xl font-display font-extrabold text-[#F4F1EA] mb-3">
+                          Welcome, {registerSuccess.name}
+                        </h3>
+
+                        <div className="my-2 p-3.5 rounded-2xl bg-black/60 border border-[#FF7A1A]/30 text-left w-full max-w-sm space-y-2 text-xs">
+                          <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
+                            <span className="text-[#DCD2C4]/70">Email</span>
+                            <span className="font-mono text-[#DCD2C4]">{registerSuccess.email}</span>
+                          </div>
+                          <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
+                            <span className="text-[#DCD2C4]/70">Customer ID</span>
+                            <span className="font-mono font-bold text-[#FF7A1A]">#{registerSuccess.customerId}</span>
+                          </div>
+                          <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
+                            <span className="text-[#DCD2C4]/70">Bag ID</span>
+                            <span className="font-mono font-bold text-[#22C55E]">{registerSuccess.bagId}</span>
+                          </div>
+                          <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
+                            <span className="text-[#DCD2C4]/70">Residence</span>
+                            <span className="font-medium text-[#F4F1EA]">{registerSuccess.campus} · {registerSuccess.residence}</span>
+                          </div>
+                          <div className="flex items-center justify-between pt-0.5">
+                            <span className="text-[#DCD2C4]/70">Subscription Plan</span>
+                            <span className="font-medium text-[#FF7A1A]">{registerSuccess.plan}</span>
+                          </div>
+                        </div>
+
+                        <p className="text-xs text-[#DCD2C4]/70 mt-2 mb-5">
+                          Collect bag <span className="font-mono text-[#F4F1EA]">{registerSuccess.bagId}</span> at the hostel counter.
+                        </p>
+                        <div className="flex gap-2.5 w-full">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRegisterSuccess(null)
+                              setActiveModal('book')
+                            }}
+                            className="flex-1 py-3 rounded-full bg-[#FF7A1A] text-black text-xs font-display font-bold hover:bg-[#ff8c38] transition shadow-md cursor-pointer"
+                          >
+                            Book Drop-off →
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRegisterSuccess(null)
+                              setRegisterForm(EMPTY_REGISTER_FORM)
+                            }}
+                            className="flex-1 py-3 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs font-semibold hover:border-[#FF7A1A]/40 transition cursor-pointer"
+                          >
+                            Register Another
+                          </button>
+                          <button
+                            type="button"
+                            onClick={closeModal}
+                            className="px-5 py-3 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs font-semibold hover:border-[#FF7A1A]/40 transition cursor-pointer"
+                          >
+                            Done
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="mb-5 pr-8">
+                          <h2 id="register-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
+                            Register
+                          </h2>
+                        </div>
+
+                        {registerError && (
+                          <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-start gap-2">
+                            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                            <span>{registerError}</span>
+                          </div>
+                        )}
+
+                        <form onSubmit={handleRegisterSubmit} className="space-y-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label htmlFor="register-university-email" className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                                University Email *
+                              </label>
+                              <input
+                                id="register-university-email"
+                                type="email"
+                                required
+                                placeholder="Official university email"
+                                value={registerForm.email}
+                                onChange={(e) => {
+                                  setRegisterForm({ ...registerForm, email: e.target.value })
+                                  if (registerError) setRegisterError(null)
+                                }}
+                                className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label htmlFor="register-password" className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                                Password *
+                              </label>
+                              <input
+                                id="register-password"
+                                type="password"
+                                required
+                                minLength={8}
+                                placeholder="At least 8 characters"
+                                value={registerForm.password}
+                                onChange={(e) => setRegisterForm({ ...registerForm, password: e.target.value })}
+                                className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                                Full Name *
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                placeholder="Enter full name"
+                                value={registerForm.name}
+                                onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })}
+                                className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                                Roll Number
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="Optional"
+                                value={registerForm.rollNumber}
+                                onChange={(e) => setRegisterForm({ ...registerForm, rollNumber: e.target.value })}
+                                className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                                Phone *
+                              </label>
+                              <input
+                                type="tel"
+                                required
+                                placeholder="Phone number"
+                                value={registerForm.phone}
+                                onChange={(e) => setRegisterForm({ ...registerForm, phone: e.target.value })}
+                                className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                                Campus *
+                              </label>
+                              <select
+                                required
+                                value={registerForm.campusName}
+                                onChange={(e) => setRegisterForm({ ...registerForm, campusName: e.target.value })}
+                                className={`w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer ${
+                                  registerForm.campusName ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/50'
+                                }`}
+                              >
+                                <option value="" disabled>Select campus</option>
+                                {CAMPUS_OPTIONS.map((c) => (
+                                  <option key={c} value={c}>{c}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                              Residence *
+                            </label>
+                            <select
+                              required
+                              value={registerForm.residenceName}
+                              onChange={(e) => setRegisterForm({ ...registerForm, residenceName: e.target.value })}
+                              className={`w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer ${
+                                registerForm.residenceName ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/50'
+                              }`}
+                            >
+                              <option value="" disabled>Select residence</option>
+                              {RESIDENCE_OPTIONS.map((r) => (
+                                <option key={r} value={r}>{r}</option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                              Subscription Plan *
+                            </label>
+                            <select
+                              required
+                              value={registerForm.planId}
+                              onChange={(e) => setRegisterForm({ ...registerForm, planId: e.target.value })}
+                              className={`w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer ${
+                                registerForm.planId ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/50'
+                              }`}
+                            >
+                              <option value="" disabled>Select subscription plan</option>
+                              {plansCatalog.map((pl) => (
+                                <option key={pl.plan_name} value={pl.plan_name}>{pl.plan_name}</option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <button
+                            type="submit"
+                            disabled={registerSubmitting}
+                            className="w-full py-3 rounded-full bg-[#FF7A1A] hover:bg-[#ff8c38] text-black text-xs font-display font-bold shadow-[0_4px_20px_rgba(255,122,26,0.3)] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
+                          >
+                            {registerSubmitting ? (
+                              <>
+                                <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
+                                <span>Registering...</span>
+                              </>
+                            ) : (
+                              <>
+                                <span>Register</span>
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </>
+                            )}
+                          </button>
+
+                          <div className="pt-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() => setActiveModal('profile')}
+                              className="text-xs text-[#DCD2C4]/60 hover:text-[#FF7A1A] underline underline-offset-4 cursor-pointer"
+                            >
+                              Already registered? Sign in
+                            </button>
+                          </div>
+                        </form>
+                      </div>
+                    )}
+                  </motion.div>
+                )}
               </div>
             </div>
           )}
         </AnimatePresence>,
         document.body
       )}
-
     </div>
   )
 }

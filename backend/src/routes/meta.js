@@ -34,4 +34,12 @@ router.get('/services', asyncHandler(async (req, res) => {
 // GET /api/meta/statuses -> the filter chips (Created, Pending, Accepted ...)
 router.get('/statuses', (req, res) => res.json(STATUSES));
 
+// GET /api/meta/plans -> active subscription plans
+router.get('/plans', asyncHandler(async (req, res) => {
+  const [rows] = await db.query(
+    'SELECT plan_id, plan_name, wash_cycles, price, validity_days FROM subscription_plan ORDER BY plan_id'
+  );
+  res.json(rows);
+}));
+
 module.exports = router;

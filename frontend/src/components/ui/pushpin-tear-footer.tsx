@@ -596,31 +596,20 @@ const CSS =
   "@keyframes tpf-ping{0%{transform:scale(1);opacity:.9}80%,100%{transform:scale(2.6);opacity:0}}" +
   "@media (prefers-reduced-motion: reduce){.tpf *,.tpf *::before,.tpf *::after{animation:none!important;transition-duration:.01s!important;transition-delay:0s!important}}"
 
-const ME = "kedhareswer"
-const HOME = "https://21st.dev/@" + ME
-
 const DEFAULT_SOCIALS: IconLink[] = [
-  { icon: "github", label: "GitHub", href: "https://github.com/" + ME },
-  { icon: "21st", label: "21st.dev", href: HOME },
+  { icon: "x", label: "X", href: "#" },
+  { icon: "github", label: "GitHub", href: "#" },
 ]
 
 const DEFAULT_COLUMNS: FooterColumn[] = [
   {
-    title: "index",
+    title: "services",
     links: [
-      { label: "Components", href: HOME },
-      { label: "Templates", href: HOME },
-      { label: "Preloaders", href: HOME },
+      { label: "Book a Drop-off", href: "#book" },
+      { label: "Track Order", href: "#tracking" },
+      { label: "Register", href: "#register" },
     ],
-    cta: { label: "work.", href: HOME },
-  },
-  {
-    title: "elsewhere",
-    links: [
-      { label: "GitHub", href: "https://github.com/" + ME },
-      { label: "21st.dev", href: HOME },
-      { label: "Source", href: "https://github.com/" + ME + "/21stdev-my-components" },
-    ],
+    cta: { label: "book.", href: "#book" },
   },
 ]
 
@@ -642,23 +631,23 @@ function A({ href, className, label, children, style }: { href?: string; classNa
 }
 
 export default function PushpinTearFooter({
-  brand = "kedhar.",
-  name = "kedhareswer",
+  brand = "HydraWash.",
+  name = "HydraWash",
   logo,
-  logoHref = HOME,
+  logoHref = "#",
   socials = DEFAULT_SOCIALS,
-  email = "hello@example.com",
-  newsletter = { label: "new components, once a month", placeholder: "your@email" },
-  status = { label: "open for collaborations" },
-  mark = "KS / 2026",
+  email = "support@hydrawash.in",
+  newsletter = { label: "updates & notices", placeholder: "your@university.edu" },
+  status = { label: "operational" },
+  mark = "HW / 2026",
   timeZone = "Asia/Kolkata",
   timeLabel = "IST",
   columns = DEFAULT_COLUMNS,
-  chat = { label: "say hi" },
+  chat = { label: "support" },
   sideLinks = DEFAULT_SIDES,
-  copyright = "© 2026 Kedhareswer",
-  credit = "designed & built by hand",
-  handle = { label: "@" + ME, href: HOME },
+  copyright = "© 2026 HydraWash",
+  credit = "campus fabric care",
+  handle = { label: "@hydrawash", href: "#" },
   sheet = "#1a7ff0",
   paper = "#f3f3f1",
   sheetInk = "#ffffff",

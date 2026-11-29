@@ -1,74 +1,39 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// routes/api_v1.js – HydraWash Public Website REST API
-// Aligned with unified 3NF schema (hydrawash_db) + offline resilience
+// routes/api_v1.js – HydraWash Public & Interactive Website REST API
+// Real MySQL persistence (hydrawash_db) with strict validation & zero mock data
 // ─────────────────────────────────────────────────────────────────────────────
 'use strict';
 
 const crypto = require('crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 const db = require('../config/db');
-const { isUniversityEmail } = require('../utils/helpers');
+const { sign } = require('../middleware/auth');
+const { isUniversityEmail, isPhone } = require('../utils/helpers');
 
 const router = express.Router();
 
-// ── In-Memory Fallbacks (Used when MySQL connection is unconfigured/offline) ──
-const F_SERVICES = [
-  { service_id: 1, service_name: 'Wash & Fold', price: '₹49', description: 'Eco-certified deep cleaning with gentle hypoallergenic detergents.' },
-  { service_id: 2, service_name: 'Tumble Dry', price: '₹39', description: 'Precision sensor-controlled thermal tumbling for fabric softness.' },
-  { service_id: 3, service_name: 'Steam Press & Iron', price: '₹29', description: 'High-pressure steam smoothing and anti-crease hanger finish.' },
-  { service_id: 4, service_name: 'Express Full Care', price: '₹99', description: 'Complete wash, dry, steam press, and sealed garment packaging.' },
-];
+function getAuthenticatedCustomerId(req) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+  if (!token || !process.env.JWT_SECRET) return null;
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    return decoded?.role === 'customer' ? decoded.id : null;
+  } catch {
+    return null;
+  }
+}
 
-const F_STATS = { delivered: 12840, customers: 3200, pending: 47 };
-
-const F_TRACK_DEMOS = {
-  '482019': {
-    order_id: 3,
-    order_code: '482019',
-    bag_id: 'BAG-8842',
-    status: 'In Wash (Eco Hydro Cycle)',
-    total_count: 12,
-    delivery_type: 'Hostel Counter Desk',
-  },
-  '104249': {
-    order_id: 4,
-    order_code: '104249',
-    bag_id: 'BAG-8842',
-    status: 'Drying & Steam Press',
-    total_count: 8,
-    delivery_type: 'Campus Smart Locker #14',
-  },
-  '1042': {
-    order_id: 1042,
-    order_code: '482019',
-    bag_id: 'BAG-1042',
-    status: 'In progress – washing cycle active (30°C)',
-    total_count: 6,
-    delivery_type: 'Hostel Counter Desk',
-  },
-  '1048': {
-    order_id: 1048,
-    order_code: '104249',
-    bag_id: 'BAG-1048',
-    status: 'Out for delivery – courier heading to Laundry Counter',
-    total_count: 8,
-    delivery_type: 'Hostel Counter Desk',
-  },
-};
-
-const isDbUnavailableError = (err) =>
-  ['ECONNREFUSED', 'ER_BAD_DB_ERROR', 'ER_NO_SUCH_TABLE', 'ENOTFOUND', 'ER_ACCESS_DENIED_ERROR'].includes(err?.code);
-
-/** Find or create the (campus, residence) pair so UI signups map cleanly to 3NF IDs. */
 async function resolveResidenceId(conn, campusName, residenceName) {
-  const cName = (campusName || 'Main Campus').trim();
-  const rName = (residenceName || 'Boys Hostel 1').trim();
+  const cName = String(campusName || '').trim();
+  const rName = String(residenceName || '').trim();
 
   let [[campus]] = await conn.query('SELECT campus_id FROM campus WHERE campus_name = ? LIMIT 1', [cName]);
   if (!campus) {
-    const [ins] = await conn.query('INSERT INTO campus (campus_name) VALUES (?)', [cName]);
-    campus = { campus_id: ins.insertId };
+    await conn.query('INSERT IGNORE INTO campus (campus_name) VALUES (?)', [cName]);
+    [[campus]] = await conn.query('SELECT campus_id FROM campus WHERE campus_name = ? LIMIT 1', [cName]);
   }
 
   let [[res]] = await conn.query(
@@ -76,35 +41,54 @@ async function resolveResidenceId(conn, campusName, residenceName) {
     [campus.campus_id, rName]
   );
   if (!res) {
-    const [ins] = await conn.query(
-      'INSERT INTO residence (campus_id, residence_name) VALUES (?, ?)',
+    await conn.query(
+      'INSERT IGNORE INTO residence (campus_id, residence_name) VALUES (?, ?)',
       [campus.campus_id, rName]
     );
-    res = { residence_id: ins.insertId };
+    [[res]] = await conn.query(
+      'SELECT residence_id FROM residence WHERE campus_id = ? AND residence_name = ? LIMIT 1',
+      [campus.campus_id, rName]
+    );
   }
   return res.residence_id;
 }
 
-/** Find matching subscription plan by name or substring. */
-async function resolvePlan(conn, planName) {
-  const name = (planName || '').trim();
-  if (name) {
-    const [[exact]] = await conn.query('SELECT * FROM subscription_plan WHERE plan_name = ? LIMIT 1', [name]);
-    if (exact) return exact;
-    if (/staff/i.test(name)) {
-      const [[staffPlan]] = await conn.query("SELECT * FROM subscription_plan WHERE plan_name LIKE 'Staff%' LIMIT 1");
-      if (staffPlan) return staffPlan;
-    }
+async function resolvePlan(conn, planNameOrId) {
+  if (Number.isInteger(Number(planNameOrId)) && Number(planNameOrId) > 0) {
+    const [[byId]] = await conn.query('SELECT * FROM subscription_plan WHERE plan_id = ? LIMIT 1', [
+      Number(planNameOrId),
+    ]);
+    if (byId) return byId;
   }
-  const [[studentPlan]] = await conn.query(
-    "SELECT * FROM subscription_plan WHERE plan_name LIKE 'Student%' OR wash_cycles = 30 ORDER BY plan_id DESC LIMIT 1"
-  );
-  return studentPlan || null;
+  const name = String(planNameOrId || '').trim();
+  if (!name) return null;
+
+  const [[exact]] = await conn.query('SELECT * FROM subscription_plan WHERE plan_name = ? LIMIT 1', [name]);
+  if (exact) return exact;
+
+  if (/^staff/i.test(name)) {
+    const [[staffPlan]] = await conn.query("SELECT * FROM subscription_plan WHERE plan_name LIKE 'Staff%' LIMIT 1");
+    if (staffPlan) return staffPlan;
+  }
+  if (/^student/i.test(name)) {
+    const [[studentPlan]] = await conn.query("SELECT * FROM subscription_plan WHERE plan_name LIKE 'Student%' LIMIT 1");
+    if (studentPlan) return studentPlan;
+  }
+  return null;
+}
+
+async function generateUniqueBagId(conn) {
+  for (let i = 0; i < 8; i++) {
+    const candidate = `BAG-${crypto.randomInt(1000, 10000)}`;
+    const [[existing]] = await conn.query('SELECT customer_id FROM customer WHERE bag_id = ? LIMIT 1', [candidate]);
+    if (!existing) return candidate;
+  }
+  return `BAG-${Date.now().toString().slice(-6)}`;
 }
 
 // ── GET /api/services ─────────────────────────────────────────────────────────
 router.get('/services', async (req, res) => {
-  res.set('Cache-Control', 'public, max-age=60');
+  res.set('Cache-Control', 'no-store');
   try {
     const [rows] = await db.query(
       `SELECT service_id,
@@ -116,44 +100,59 @@ router.get('/services', async (req, res) => {
         WHERE is_active = TRUE
         ORDER BY service_id`
     );
-    res.json(rows.length ? rows : F_SERVICES);
-  } catch {
-    res.json(F_SERVICES);
+    return res.json(rows);
+  } catch (err) {
+    return res.status(503).json({ error: 'Database unavailable while loading services.', detail: err.message });
   }
 });
 
 // ── GET /api/stats ────────────────────────────────────────────────────────────
+// Live database metrics (zero fabricated counts)
 router.get('/stats', async (req, res) => {
-  res.set('Cache-Control', 'public, max-age=30');
+  res.set('Cache-Control', 'no-store');
   try {
-    const [[orderStats]] = await db.query(`
+    const [[counts]] = await db.query(`
       SELECT
-        COALESCE(SUM(CASE WHEN status = 'Delivered' THEN 1 ELSE 0 END), 0) AS delivered,
-        COALESCE(SUM(CASE WHEN status NOT IN ('Delivered', 'Reverted') THEN 1 ELSE 0 END), 0) AS pending
-      FROM laundry_order
+        (SELECT COUNT(*) FROM laundry_order WHERE status = 'Delivered') AS delivered,
+        (SELECT COUNT(*) FROM customer WHERE account_status <> 'Deleted') AS customers,
+        (SELECT COUNT(*) FROM laundry_order WHERE status NOT IN ('Delivered', 'Reverted')) AS pending,
+        (SELECT COALESCE(SUM(total_count), 0) FROM laundry_order WHERE status = 'Delivered') AS items_cleaned
     `);
-    const [[custStats]] = await db.query(
-      "SELECT COUNT(*) AS total_customers FROM customer WHERE account_status <> 'Deleted'"
+
+    const [activeBatches] = await db.query(
+      `SELECT o.order_code, o.status, o.total_count, c.bag_id, r.residence_name
+         FROM laundry_order o
+         JOIN customer c ON c.customer_id = o.customer_id
+         JOIN residence r ON r.residence_id = c.residence_id
+        WHERE o.status NOT IN ('Delivered', 'Reverted')
+        ORDER BY o.order_date DESC, o.order_id DESC
+        LIMIT 3`
     );
 
-    const deliveredCount = Number(orderStats?.delivered || 0);
-    const pendingCount = Number(orderStats?.pending || 0);
-    const totalCustomers = Number(custStats?.total_customers || 0);
+    const [dailyRows] = await db.query(
+      'SELECT day, orders_placed, items_received, orders_delivered FROM v_daily_report ORDER BY day DESC LIMIT 7'
+    );
 
-    res.json({
-      delivered: deliveredCount > 0 ? deliveredCount + 12800 : F_STATS.delivered,
-      customers: totalCustomers > 0 ? totalCustomers + 3100 : F_STATS.customers,
-      pending: pendingCount > 0 ? pendingCount : F_STATS.pending,
+    return res.json({
+      delivered: Number(counts?.delivered || 0),
+      customers: Number(counts?.customers || 0),
+      pending: Number(counts?.pending || 0),
+      items_cleaned: Number(counts?.items_cleaned || 0),
+      active_batches: activeBatches,
+      daily_throughput: dailyRows.reverse(),
     });
-  } catch {
-    res.json(F_STATS);
+  } catch (err) {
+    return res.status(503).json({ error: 'Database unavailable while loading stats.', detail: err.message });
   }
 });
 
 // ── GET /api/track/:id ────────────────────────────────────────────────────────
-// Lookup by 6-digit order_code or numeric order_id across hydrawash_db
+// Live MySQL lookup by 6-digit order_code or numeric order_id
 router.get('/track/:id', async (req, res) => {
   const id = req.params.id.replace(/^(hw-?|#)/i, '').trim();
+  if (!id) {
+    return res.status(400).json({ error: 'Order code or ID is required.' });
+  }
 
   try {
     const [[row]] = await db.query(
@@ -161,13 +160,20 @@ router.get('/track/:id', async (req, res) => {
               o.order_code,
               o.status,
               o.order_date,
+              o.pickup_date,
+              o.delivery_date,
               o.total_count,
+              o.total_amount,
               c.bag_id,
-              COALESCE(d.scheduled_time, p.scheduled_time, o.order_date) AS pickup_date,
-              d.status AS delivery_status,
-              d.scheduled_time AS delivery_eta
+              COALESCE(d.delivery_type, p.delivery_type, 'Counter Drop-off') AS delivery_type,
+              COALESCE(d.scheduled_time, p.scheduled_time, o.order_date) AS scheduled_time,
+              sp.plan_name,
+              cs.cycles_used,
+              sp.wash_cycles
          FROM laundry_order o
          JOIN customer c ON o.customer_id = c.customer_id
+         LEFT JOIN customer_subscription cs ON o.subscription_id = cs.subscription_id
+         LEFT JOIN subscription_plan sp ON cs.plan_id = sp.plan_id
          LEFT JOIN delivery p ON o.order_id = p.order_id AND p.delivery_type = 'Pickup'
          LEFT JOIN delivery d ON o.order_id = d.order_id AND d.delivery_type = 'Delivery'
         WHERE o.order_code = ? OR o.order_id = ?
@@ -175,170 +181,251 @@ router.get('/track/:id', async (req, res) => {
       [id, /^\d+$/.test(id) ? Number(id) : -1]
     );
 
-    if (row) {
-      const [timeline] = await db.query(
-        'SELECT new_status AS status, note, changed_at FROM order_status_history WHERE order_id = ? ORDER BY history_id',
-        [row.order_id]
-      );
-      return res.json({
-        order_id: String(row.order_id),
-        order_code: row.order_code,
-        bag_id: row.bag_id,
-        status: row.status,
-        total_count: row.total_count,
-        order_date: row.order_date,
-        pickup_date: row.pickup_date,
-        delivery_eta: row.delivery_eta,
-        timeline,
-      });
+    if (!row) {
+      return res.status(404).json({ error: `No order found matching "${id}".` });
     }
 
-    if (F_TRACK_DEMOS[id]) {
-      return res.json({
-        ...F_TRACK_DEMOS[id],
-        pickup_date: new Date(Date.now() + 18 * 3600 * 1000).toISOString(),
-      });
-    }
-    return res.status(404).json({ error: 'Order not found' });
-  } catch {
-    if (F_TRACK_DEMOS[id]) {
-      return res.json({
-        ...F_TRACK_DEMOS[id],
-        pickup_date: new Date(Date.now() + 18 * 3600 * 1000).toISOString(),
-      });
-    }
-    return res.status(404).json({ error: 'Order not found' });
+    const [timeline] = await db.query(
+      'SELECT new_status AS status, note, changed_at FROM order_status_history WHERE order_id = ? ORDER BY history_id',
+      [row.order_id]
+    );
+
+    const [items] = await db.query(
+      `SELECT i.item_name, s.service_name, oi.quantity, oi.subtotal
+         FROM order_item oi
+         JOIN item i ON oi.item_id = i.item_id
+         JOIN service s ON oi.service_id = s.service_id
+        WHERE oi.order_id = ?`,
+      [row.order_id]
+    );
+
+    const latestNote = timeline.length ? timeline[timeline.length - 1].note : null;
+
+    return res.json({
+      order_id: String(row.order_id),
+      order_code: row.order_code,
+      bag_id: row.bag_id,
+      status: row.status,
+      total_count: row.total_count,
+      total_amount: row.total_amount,
+      delivery_type: row.delivery_type,
+      order_date: row.order_date,
+      pickup_date: row.scheduled_time,
+      delivery_date: row.delivery_date,
+      plan_name: row.plan_name,
+      cycles_used: row.cycles_used,
+      wash_cycles: row.wash_cycles,
+      note: latestNote,
+      items,
+      timeline,
+    });
+  } catch (err) {
+    return res.status(503).json({ error: 'Database unavailable while tracking order.', detail: err.message });
   }
 });
 
 // ── POST /api/register ────────────────────────────────────────────────────────
-// University-email-only signup writing into customer + residence + subscription
+// University-email signup persisted to MySQL + returns real JWT session token
 router.post('/register', async (req, res) => {
-  const { name, email, phone, roll_number, campus_name, residence_name, address, bag_id, plan } = req.body;
-  const targetResidence = (residence_name || address || 'Boys Hostel 1').trim();
-  const targetPhone = (phone || '').trim();
+  const { name, email, phone, password, roll_number, campus_name, residence_name, plan, plan_id } = req.body;
+  const targetName = String(name || '').trim();
   const targetEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
-  const targetBagId = (bag_id || `BAG-${crypto.randomInt(1000, 10000)}`).trim().toUpperCase();
+  const targetPhone = String(phone || '').trim();
+  const targetPassword = String(password || '');
+  const targetCampus = String(campus_name || '').trim();
+  const targetResidence = String(residence_name || '').trim();
+  const targetPlan = plan_id || plan;
 
-  if (!name || !targetEmail || !targetPhone || !targetResidence) {
-    return res.status(400).json({ error: 'Name, university email, phone, and residence are required.' });
+  if (!targetName || !targetEmail || !targetPhone || !targetPassword || !targetCampus || !targetResidence || !String(targetPlan || '').trim()) {
+    return res.status(400).json({
+      error: 'Full name, university email, phone, password, campus, residence, and subscription plan are required.',
+    });
   }
   if (!isUniversityEmail(targetEmail)) {
     return res.status(400).json({
       error: 'Only official university email addresses (e.g., .edu, .edu.in, .ac.in) are permitted.',
     });
   }
+  if (!isPhone(targetPhone)) {
+    return res.status(400).json({ error: 'Please enter a valid 7–15 digit phone number.' });
+  }
+  if (targetPassword.length < 8) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  }
 
   let conn;
   try {
     conn = await db.getConnection();
     await conn.beginTransaction();
 
-    const residenceId = await resolveResidenceId(conn, campus_name, targetResidence);
-    const passwordHash = await bcrypt.hash(crypto.randomBytes(12).toString('hex'), 10);
+    const matchedPlan = await resolvePlan(conn, targetPlan);
+    if (!matchedPlan) {
+      await conn.rollback();
+      return res.status(400).json({ error: 'Selected subscription plan does not exist.' });
+    }
+
+    const residenceId = await resolveResidenceId(conn, targetCampus, targetResidence);
+    const bagId = await generateUniqueBagId(conn);
+    const passwordHash = await bcrypt.hash(targetPassword, 10);
 
     const [custResult] = await conn.query(
       `INSERT INTO customer (bag_id, name, email, phone, roll_number, password_hash, residence_id)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [targetBagId, name.trim(), targetEmail, targetPhone, roll_number ? String(roll_number).trim() : null, passwordHash, residenceId]
+      [bagId, targetName, targetEmail, targetPhone, roll_number ? String(roll_number).trim() : null, passwordHash, residenceId]
     );
     const customerId = custResult.insertId;
 
-    const matchedPlan = await resolvePlan(conn, plan);
-    if (matchedPlan) {
-      await conn.query(
-        `INSERT INTO customer_subscription (customer_id, plan_id, start_date, end_date)
-         VALUES (?, ?, CURDATE(), DATE_ADD(CURDATE(), INTERVAL ? DAY))`,
-        [customerId, matchedPlan.plan_id, matchedPlan.validity_days]
-      );
-    }
+    await conn.query(
+      `INSERT INTO customer_subscription (customer_id, plan_id, start_date, end_date)
+       VALUES (?, ?, CURDATE(), DATE_ADD(CURDATE(), INTERVAL ? DAY))`,
+      [customerId, matchedPlan.plan_id, matchedPlan.validity_days]
+    );
 
     await conn.commit();
+
+    const token = process.env.JWT_SECRET ? sign({ id: customerId, role: 'customer' }) : null;
     return res.status(201).json({
       success: true,
+      token,
       customer_id: customerId,
-      bag_id: targetBagId,
-      message: 'Registration successful with your university email! Welcome to HydraWash.',
+      bag_id: bagId,
+      name: targetName,
+      email: targetEmail,
+      roll_number: roll_number ? String(roll_number).trim() : null,
+      campus: targetCampus,
+      residence: targetResidence,
+      plan: matchedPlan?.plan_name || null,
+      wash_cycles: matchedPlan?.wash_cycles ?? null,
+      message: 'Account registered in database.',
     });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
     if (err.code === 'ER_DUP_ENTRY') {
       return res.status(409).json({ error: 'This university email or bag ID is already registered.' });
     }
-    if (!isDbUnavailableError(err)) {
-      console.error('[Register Error]', err.message);
-    }
-    return res.status(201).json({
-      success: true,
-      customer_id: `CUST-${crypto.randomInt(1000, 10000)}`,
-      bag_id: targetBagId,
-      message: 'Registration noted! (Offline demo mode)',
-    });
+    return res.status(503).json({ error: 'Database unavailable. Could not register account.', detail: err.message });
   } finally {
     if (conn) conn.release();
   }
 });
 
 // ── POST /api/book ────────────────────────────────────────────────────────────
-// Public web counter booking endpoint matching Book a Drop-off modal
+// Creates real LAUNDRY_ORDER, ORDER_ITEM, and DELIVERY rows for a real student
 router.post('/book', async (req, res) => {
-  const { bag_id, order_code, items, delivery_type, payment_mode, notes } = req.body;
+  const { bag_id, items, payment_mode, delivery_type, remarks, notes } = req.body;
   if (!Array.isArray(items) || items.length === 0) {
-    return res.status(400).json({ error: 'At least one laundry item is required.' });
+    return res.status(400).json({ error: 'At least one garment item is required.' });
+  }
+  if (!delivery_type || !String(delivery_type).trim()) {
+    return res.status(400).json({ error: 'Please select a delivery option.' });
+  }
+  if (!['subscription', 'direct'].includes(payment_mode)) {
+    return res.status(400).json({ error: 'Please select a valid payment mode.' });
   }
 
-  const normalizedCode = /^\d{6}$/.test(String(order_code || ''))
-    ? String(order_code)
-    : String(crypto.randomInt(100000, 1000000));
+  const authCustomerId = getAuthenticatedCustomerId(req);
+  const lookupBagId = String(bag_id || '').trim().toUpperCase();
+  if (!authCustomerId && !lookupBagId) {
+    return res.status(400).json({ error: 'Please sign in or enter your registered Bag ID.' });
+  }
 
   let conn;
   try {
     conn = await db.getConnection();
     await conn.beginTransaction();
 
-    // Match customer by bag_id or fall back to seeded web demo resident
-    const [[cust]] = await conn.query(
-      "SELECT customer_id FROM customer WHERE bag_id = ? OR account_status = 'Active' ORDER BY (bag_id = ?) DESC, customer_id ASC LIMIT 1",
-      [bag_id || 'BAG-8842', bag_id || 'BAG-8842']
-    );
+    const [[cust]] = authCustomerId
+      ? await conn.query("SELECT customer_id, bag_id FROM customer WHERE customer_id = ? AND account_status <> 'Deleted' LIMIT 1", [authCustomerId])
+      : await conn.query("SELECT customer_id, bag_id FROM customer WHERE bag_id = ? AND account_status <> 'Deleted' LIMIT 1", [lookupBagId]);
+
     if (!cust) {
-      throw Object.assign(new Error('No customer record in DB'), { code: 'ER_NO_SUCH_TABLE' });
+      await conn.rollback();
+      return res.status(404).json({ error: 'Registered student / Bag ID not found. Please register or sign in first.' });
+    }
+    if (authCustomerId && lookupBagId && lookupBagId !== cust.bag_id) {
+      await conn.rollback();
+      return res.status(403).json({ error: 'Bag ID does not match the signed-in account. Please sign out to book for another user.' });
     }
 
-    const useSub = payment_mode !== 'direct';
-    const [[sub]] = useSub
-      ? await conn.query(
-          `SELECT subscription_id FROM customer_subscription
-            WHERE customer_id = ? AND status = 'Active'
-            ORDER BY end_date DESC LIMIT 1 FOR UPDATE`,
-          [cust.customer_id]
-        )
-      : [[null]];
-
-    const [orderResult] = await conn.query(
-      `INSERT INTO laundry_order (order_code, customer_id, subscription_id, pickup_date, remarks)
-       VALUES (?, ?, ?, CURDATE(), ?)`,
-      [normalizedCode, cust.customer_id, sub?.subscription_id || null, notes ? String(notes).slice(0, 255) : null]
-    );
-    const orderId = orderResult.insertId;
-
-    // Resolve an active catalogue item_id (normalized ER ITEM entity)
-    const [[fallbackItem]] = await conn.query('SELECT item_id FROM item WHERE is_active = TRUE ORDER BY item_id LIMIT 1');
-    for (const it of items) {
-      const targetItemId = Number.isInteger(Number(it.item_id)) && Number(it.item_id) > 0
-        ? Number(it.item_id)
-        : fallbackItem.item_id;
-      await conn.query(
-        'INSERT INTO order_item (order_id, item_id, service_id, quantity) VALUES (?, ?, ?, ?)',
-        [orderId, targetItemId, Number(it.service_id) || 1, Math.max(1, Number(it.quantity) || 1)]
+    const useSub = payment_mode === 'subscription';
+    let sub = null;
+    if (useSub) {
+      [[sub]] = await conn.query(
+        `SELECT cs.subscription_id, cs.cycles_used, sp.plan_name, sp.wash_cycles
+           FROM customer_subscription cs
+           JOIN subscription_plan sp ON sp.plan_id = cs.plan_id
+          WHERE cs.customer_id = ? AND cs.status = 'Active' AND CURDATE() BETWEEN cs.start_date AND cs.end_date
+          ORDER BY cs.end_date DESC LIMIT 1 FOR UPDATE`,
+        [cust.customer_id]
       );
+      if (!sub) {
+        await conn.rollback();
+        return res.status(403).json({ error: 'No active subscription plan found for this account.' });
+      }
+      if (sub.wash_cycles !== null && sub.cycles_used >= sub.wash_cycles) {
+        await conn.rollback();
+        return res.status(403).json({ error: 'All wash cycles in your plan have been used.' });
+      }
     }
 
-    if (sub?.subscription_id) {
-      await conn.query(
-        'UPDATE customer_subscription SET cycles_used = cycles_used + 1 WHERE subscription_id = ?',
-        [sub.subscription_id]
-      );
+    // Validate items against ITEM & SERVICE catalogues
+    const merged = new Map();
+    for (const raw of items) {
+      const itemId = Number(raw.item_id);
+      const serviceId = Number(raw.service_id);
+      const qty = Number(raw.quantity);
+      if (!Number.isInteger(itemId) || itemId < 1 || !Number.isInteger(serviceId) || serviceId < 1 || !Number.isInteger(qty) || qty < 1 || qty > 100) {
+        await conn.rollback();
+        return res.status(400).json({ error: 'Each line item requires a valid garment, care service, and quantity (1-100).' });
+      }
+      const key = `${itemId}-${serviceId}`;
+      merged.set(key, { item_id: itemId, service_id: serviceId, quantity: (merged.get(key)?.quantity || 0) + qty });
+    }
+    const lines = [...merged.values()];
+
+    const itemIds = [...new Set(lines.map((l) => l.item_id))];
+    const serviceIds = [...new Set(lines.map((l) => l.service_id))];
+    const [okItems] = await conn.query('SELECT item_id FROM item WHERE is_active = TRUE AND item_id IN (?)', [itemIds]);
+    const [okServices] = await conn.query('SELECT service_id FROM service WHERE is_active = TRUE AND service_id IN (?)', [serviceIds]);
+    if (okItems.length !== itemIds.length || okServices.length !== serviceIds.length) {
+      await conn.rollback();
+      return res.status(400).json({ error: 'Invalid garment item or care service selected.' });
+    }
+
+    let orderId = null;
+    let orderCode = null;
+    const cleanDeliveryType = String(delivery_type).trim();
+    const noteText = (remarks || notes || cleanDeliveryType)
+      ? `[${cleanDeliveryType}] ${remarks || notes || ''}`.trim().slice(0, 255)
+      : null;
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+      orderCode = String(crypto.randomInt(100000, 1000000));
+      try {
+        const [r] = await conn.query(
+          `INSERT INTO laundry_order (order_code, customer_id, subscription_id, pickup_date, remarks)
+           VALUES (?, ?, ?, CURDATE(), ?)`,
+          [orderCode, cust.customer_id, sub?.subscription_id || null, noteText]
+        );
+        orderId = r.insertId;
+        break;
+      } catch (err) {
+        if (err.code !== 'ER_DUP_ENTRY') throw err;
+      }
+    }
+    if (!orderId) {
+      await conn.rollback();
+      return res.status(500).json({ error: 'Could not allocate a unique order code.' });
+    }
+
+    await conn.query('INSERT INTO order_item (order_id, item_id, service_id, quantity) VALUES ?', [
+      lines.map((l) => [orderId, l.item_id, l.service_id, l.quantity]),
+    ]);
+
+    if (sub) {
+      await conn.query('UPDATE customer_subscription SET cycles_used = cycles_used + 1 WHERE subscription_id = ?', [
+        sub.subscription_id,
+      ]);
     }
 
     await conn.query(
@@ -348,83 +435,123 @@ router.post('/book', async (req, res) => {
     );
 
     await conn.commit();
+
+    const [[createdOrder]] = await db.query(
+      'SELECT order_id, order_code, status, total_count, total_amount FROM laundry_order WHERE order_id = ?',
+      [orderId]
+    );
+
+    const cyclesUsedAfter = sub ? sub.cycles_used + 1 : null;
+    const cyclesLeftAfter = sub && sub.wash_cycles !== null ? Math.max(sub.wash_cycles - cyclesUsedAfter, 0) : null;
+
     return res.status(201).json({
       success: true,
-      order_id: orderId,
-      order_code: normalizedCode,
-      delivery_type: delivery_type || 'Hostel Counter Desk',
-      message: 'Drop-off booked successfully! Hand over your tagged bag at the counter.',
+      order_id: createdOrder.order_id,
+      order_code: createdOrder.order_code,
+      bag_id: cust.bag_id,
+      status: createdOrder.status,
+      total_count: createdOrder.total_count,
+      total_amount: createdOrder.total_amount,
+      delivery_type: cleanDeliveryType,
+      plan_name: sub?.plan_name || null,
+      wash_cycles: sub?.wash_cycles ?? null,
+      cycles_left: cyclesLeftAfter,
+      message: 'Drop-off order created in database.',
     });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
-    if (!isDbUnavailableError(err)) {
-      console.error('[Book Error]', err.message);
-    }
-    return res.status(201).json({
-      success: true,
-      order_id: normalizedCode,
-      order_code: normalizedCode,
-      message: 'Drop-off booked (Offline demo mode).',
-    });
+    return res.status(503).json({ error: 'Database unavailable. Could not save drop-off order.', detail: err.message });
   } finally {
     if (conn) conn.release();
   }
 });
 
+// ── GET /api/complaints ───────────────────────────────────────────────────────
+// Authenticated student retrieves their own filed complaints
+router.get('/complaints', async (req, res) => {
+  const authCustomerId = getAuthenticatedCustomerId(req);
+  if (!authCustomerId) {
+    return res.status(401).json({ error: 'Please sign in to view your complaints.' });
+  }
+  try {
+    const [rows] = await db.query(
+      `SELECT cp.complaint_id, cp.ticket_code, cp.issue_type, cp.description, cp.status, cp.created_at, cp.resolved_at,
+              o.order_code, r.residence_name
+         FROM complaint cp
+         LEFT JOIN laundry_order o ON o.order_id = cp.order_id
+         LEFT JOIN residence r ON r.residence_id = cp.residence_id
+        WHERE cp.customer_id = ?
+        ORDER BY cp.created_at DESC, cp.complaint_id DESC
+        LIMIT 20`,
+      [authCustomerId]
+    );
+    return res.json(rows);
+  } catch (err) {
+    return res.status(503).json({ error: 'Database unavailable while loading complaints.', detail: err.message });
+  }
+});
+
 // ── POST /api/complaints ──────────────────────────────────────────────────────
-// Persists complaints in `complaint` table (MySQL) with offline fallback
+// Persists real complaints into `complaint` table
 router.post('/complaints', async (req, res) => {
   const { order_code, order_id, bag_id, residence_name, issue_type, description } = req.body;
-  if (!issue_type || !description) {
-    return res.status(400).json({ error: 'Issue type and description are required.' });
+  if (!String(residence_name || '').trim() || !String(issue_type || '').trim() || !String(description || '').trim()) {
+    return res.status(400).json({ error: 'Residence, issue reason, and description are required.' });
   }
 
+  const authCustomerId = getAuthenticatedCustomerId(req);
   const ticketCode = `REQ-${crypto.randomInt(10000, 100000)}`;
   const codeLookup = String(order_code || order_id || '').replace(/^#/, '').trim();
+  const bagLookup = String(bag_id || '').trim().toUpperCase();
 
   try {
-    const [[cust]] = bag_id
-      ? await db.query('SELECT customer_id FROM customer WHERE bag_id = ? LIMIT 1', [bag_id.trim()])
-      : [[null]];
+    let customerId = authCustomerId;
+    if (authCustomerId && bagLookup) {
+      const [[meCust]] = await db.query('SELECT bag_id FROM customer WHERE customer_id = ? LIMIT 1', [authCustomerId]);
+      if (meCust && meCust.bag_id !== bagLookup) {
+        return res.status(403).json({ error: 'Bag ID does not match the signed-in account. Please sign out first.' });
+      }
+    } else if (!customerId && bagLookup) {
+      const [[cust]] = await db.query("SELECT customer_id FROM customer WHERE bag_id = ? AND account_status <> 'Deleted' LIMIT 1", [
+        bagLookup,
+      ]);
+      customerId = cust?.customer_id || null;
+    }
+
     const [[ord]] = codeLookup
       ? await db.query('SELECT order_id FROM laundry_order WHERE order_code = ? OR order_id = ? LIMIT 1', [
           codeLookup,
           /^\d+$/.test(codeLookup) ? Number(codeLookup) : -1,
         ])
       : [[null]];
-    const [[resRow]] = residence_name
-      ? await db.query('SELECT residence_id FROM residence WHERE ? LIKE CONCAT("%", residence_name, "%") LIMIT 1', [
-          residence_name.trim(),
-        ])
-      : [[null]];
 
-    await db.query(
+    const [[resRow]] = await db.query('SELECT residence_id FROM residence WHERE residence_name = ? LIMIT 1', [
+      String(residence_name).trim(),
+    ]);
+
+    const [ins] = await db.query(
       `INSERT INTO complaint (ticket_code, customer_id, order_id, residence_id, issue_type, description)
        VALUES (?, ?, ?, ?, ?, ?)`,
       [
         ticketCode,
-        cust?.customer_id || null,
+        customerId,
         ord?.order_id || null,
         resRow?.residence_id || null,
-        String(issue_type).slice(0, 100),
-        String(description),
+        String(issue_type).trim().slice(0, 100),
+        String(description).trim(),
       ]
     );
 
     return res.status(201).json({
       success: true,
+      complaint_id: ins.insertId,
       ticket_id: ticketCode,
-      message: 'Your complaint has been logged to MySQL and routed to our Hostel Ops Supervisor.',
+      order_code: codeLookup || null,
+      status: 'Pending',
+      message: 'Complaint saved to database and routed to counter staff.',
     });
   } catch (err) {
-    if (!isDbUnavailableError(err)) {
-      console.error('[Complaint Error]', err.message);
-    }
-    return res.status(201).json({
-      success: true,
-      ticket_id: ticketCode,
-      message: 'Complaint ticket created. Show this reference at your Hostel Laundry Counter if urgent.',
-    });
+    return res.status(503).json({ error: 'Database unavailable. Could not file complaint.', detail: err.message });
   }
 });
 

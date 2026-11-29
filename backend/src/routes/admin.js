@@ -185,4 +185,38 @@ router.patch('/deletion-requests/:id', requireAuth('Admin'), asyncHandler(async 
   finally { conn.release(); }
 }));
 
+// ------------------------------------------------------------- COMPLAINTS
+router.get('/complaints', requireAuth(...OPS), asyncHandler(async (req, res) => {
+  const { limit, offset } = pageParams(req.query);
+  const [rows] = await db.query(
+    `SELECT cp.complaint_id, cp.ticket_code, cp.issue_type, cp.description, cp.status, cp.created_at, cp.resolved_at,
+            o.order_code, c.name AS customer_name, c.bag_id, r.residence_name
+       FROM complaint cp
+       LEFT JOIN laundry_order o ON o.order_id = cp.order_id
+       LEFT JOIN customer c ON c.customer_id = cp.customer_id
+       LEFT JOIN residence r ON r.residence_id = cp.residence_id
+      ORDER BY FIELD(cp.status, 'Pending', 'In Review', 'Resolved', 'Closed'), cp.created_at DESC
+      LIMIT ? OFFSET ?`,
+    [limit, offset]
+  );
+  res.json(rows);
+}));
+
+router.patch('/complaints/:id', requireAuth(...OPS), asyncHandler(async (req, res) => {
+  const { status } = req.body;
+  if (!['Pending', 'In Review', 'Resolved', 'Closed'].includes(status)) {
+    throw new HttpError(400, 'Unknown complaint status');
+  }
+  const [r] = await db.query(
+    `UPDATE complaint
+        SET status = ?,
+            handled_by = ?,
+            resolved_at = CASE WHEN ? IN ('Resolved', 'Closed') THEN NOW() ELSE NULL END
+      WHERE complaint_id = ?`,
+    [status, req.user.id, status, req.params.id]
+  );
+  if (r.affectedRows === 0) throw new HttpError(404, 'Complaint not found');
+  res.json({ ok: true, status });
+}));
+
 module.exports = router;

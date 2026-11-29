@@ -1,61 +1,167 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// src/api/services.js  –  All fetch calls with fallback data
+// src/api/services.js – Live REST API client (Zero mock/fallback data)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Base URL – set VITE_API_URL in .env for production.
- *  The Vite dev-proxy rewrites /api → http://localhost:3000 during dev.
- *  ──> SWAP the fallback string to your deployed API URL for production.  */
-const BASE = import.meta.env.VITE_API_URL || ''
+const BASE = import.meta.env.VITE_API_URL || '';
+const TOKEN_KEY = 'hydrawash_token';
+const ROLE_KEY = 'hydrawash_role';
 
-// ── FALLBACK DATA (shown when API is offline) ────────────────────────────────
-export const FALLBACK_SERVICES = [
-  { service_id: 1, service_name: 'Wash', price: '₹49 / load',
-    description: 'Deep-clean with eco-certified detergents.' },
-  { service_id: 2, service_name: 'Dry',  price: '₹39 / load',
-    description: 'Gentle tumble-dry, perfectly timed.' },
-  { service_id: 3, service_name: 'Iron', price: '₹29 / load',
-    description: 'Crisp, wrinkle-free – delivered to your door.' },
-]
-
-export const FALLBACK_STATS = {
-  delivered: 12_840,
-  customers: 3_200,
-  pending:   47,
+export function getAuthToken() {
+  return typeof localStorage !== 'undefined' ? localStorage.getItem(TOKEN_KEY) : null;
 }
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
-async function safeFetch(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(5000) })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  return res.json()
+export function getAuthRole() {
+  if (typeof localStorage === 'undefined') return 'customer';
+  return localStorage.getItem(ROLE_KEY) || 'customer';
 }
 
-// ── API functions ─────────────────────────────────────────────────────────────
-/** GET /api/services → [{service_id, service_name, price, description}] */
-export async function fetchServices() {
-  try {
-    return await safeFetch(`${BASE}/api/services`)
-  } catch {
-    return FALLBACK_SERVICES
+export function setAuthToken(token, role = 'customer') {
+  if (typeof localStorage === 'undefined') return;
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(ROLE_KEY, role);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(ROLE_KEY);
   }
 }
 
-/** GET /api/stats → {delivered, customers, pending} */
-export async function fetchStats() {
-  try {
-    return await safeFetch(`${BASE}/api/stats`)
-  } catch {
-    return FALLBACK_STATS
+async function apiRequest(path, { method = 'GET', body, auth = false, timeout = 8000 } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  const token = getAuthToken();
+  const currentRole = getAuthRole();
+  const shouldAttachAuth = auth === true ? Boolean(token) : auth === 'customer' ? Boolean(token && currentRole === 'customer') : false;
+  if (shouldAttachAuth) {
+    headers.Authorization = `Bearer ${token}`;
   }
+
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(timeout),
+  });
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = new Error(data?.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
 }
 
-/** GET /api/track/:id → {order_id, status, pickup_date} */
-export async function fetchTrackOrder(id) {
-  const res = await fetch(`${BASE}/api/track/${encodeURIComponent(id)}`, {
-    signal: AbortSignal.timeout(5000),
-  })
-  if (res.status === 404) throw new Error('Order not found')
-  if (!res.ok)            throw new Error(`HTTP ${res.status}`)
-  return res.json()
+export function fetchServices() {
+  return apiRequest('/api/services');
 }
 
+export function fetchStats() {
+  return apiRequest('/api/stats');
+}
+
+export function fetchTrackOrder(id) {
+  return apiRequest(`/api/track/${encodeURIComponent(id)}`);
+}
+
+export function fetchMetaCampuses() {
+  return apiRequest('/api/meta/campuses');
+}
+
+export function fetchMetaItems() {
+  return apiRequest('/api/meta/items');
+}
+
+export function fetchMetaPlans() {
+  return apiRequest('/api/meta/plans');
+}
+
+export function registerStudent(payload) {
+  return apiRequest('/api/register', { method: 'POST', body: payload });
+}
+
+export function loginStudent(payload) {
+  return apiRequest('/api/auth/login', { method: 'POST', body: payload });
+}
+
+export function loginStaff(payload) {
+  return apiRequest('/api/auth/staff/login', { method: 'POST', body: payload });
+}
+
+export function fetchMe() {
+  return apiRequest('/api/me', { auth: true });
+}
+
+export function fetchMyHome() {
+  return apiRequest('/api/me/home', { auth: true });
+}
+
+export function fetchMyOrders({ status = '', q = '', page = 1, limit = 15 } = {}) {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+  if (status) params.set('status', status);
+  if (q) params.set('q', q);
+  return apiRequest(`/api/orders?${params.toString()}`, { auth: true });
+}
+
+export function fetchMyOrderDetail(code) {
+  return apiRequest(`/api/orders/${encodeURIComponent(code)}`, { auth: true });
+}
+
+export function fetchMyNotifications() {
+  return apiRequest('/api/notifications', { auth: true });
+}
+
+export function markAllNotificationsRead() {
+  return apiRequest('/api/notifications/read-all', { method: 'PATCH', auth: true });
+}
+
+export function fetchMyComplaints() {
+  return apiRequest('/api/complaints', { auth: true });
+}
+
+export function updateMyProfile(payload) {
+  return apiRequest('/api/me', { method: 'PATCH', body: payload, auth: true });
+}
+
+export function requestAccountDeletion(reason) {
+  return apiRequest('/api/me/deletion-request', { method: 'POST', body: { reason }, auth: true });
+}
+
+export function bookDropoff(payload) {
+  return apiRequest('/api/book', { method: 'POST', body: payload, auth: 'customer' });
+}
+
+export function fileComplaint(payload) {
+  return apiRequest('/api/complaints', { method: 'POST', body: payload, auth: 'customer' });
+}
+
+export function fetchAdminOrders({ status = '', q = '', page = 1, limit = 25 } = {}) {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+  if (status) params.set('status', status);
+  if (q) params.set('q', q);
+  return apiRequest(`/api/admin/orders?${params.toString()}`, { auth: true });
+}
+
+export function fetchAdminOrderDetail(code) {
+  return apiRequest(`/api/admin/orders/${encodeURIComponent(code)}`, { auth: true });
+}
+
+export function updateAdminOrderStatus(code, payload) {
+  return apiRequest(`/api/admin/orders/${encodeURIComponent(code)}/status`, {
+    method: 'PATCH',
+    body: payload,
+    auth: true,
+  });
+}
+
+export function fetchAdminComplaints() {
+  return apiRequest('/api/admin/complaints', { auth: true });
+}
+
+export function updateAdminComplaintStatus(id, payload) {
+  return apiRequest(`/api/admin/complaints/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: payload,
+    auth: true,
+  });
+}
