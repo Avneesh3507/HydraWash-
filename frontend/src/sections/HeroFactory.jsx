@@ -23,14 +23,12 @@ import {
   AlertCircle,
   CheckCircle2,
   ShoppingBag,
-  MapPin,
-  Phone,
-  Mail,
   Calendar,
   CreditCard,
   Tag,
   LogOut,
   Check,
+  ChevronRight,
 } from 'lucide-react'
 import AgenticFactory3D from '../components/ui/agentic-factory-3d'
 import TrackingWidget from '../components/TrackingWidget'
@@ -64,7 +62,7 @@ export default function HeroFactory({ services, stats }) {
   const [complaintForm, setComplaintForm] = useState({
     orderCode: '482019',
     bagId: 'BAG-8842',
-    residenceName: 'Hall of Residence 3 (Block B, Room 304)',
+    residenceName: 'Boys Hostel 1',
     issueType: 'Wash Quality / Stains not removed',
     description: '',
   })
@@ -73,17 +71,49 @@ export default function HeroFactory({ services, stats }) {
   const [complaintError, setComplaintError] = useState(null)
 
   // Book a drop-off form state (ER: LAUNDRY_ORDER, ORDER_ITEM, SERVICE, ITEM, CUSTOMER_SUBSCRIPTION, DELIVERY)
+  const GARMENT_LIST = [
+    'T-Shirt / Casual Top',
+    'Shirt (Formal / Casual)',
+    'Jeans / Trousers',
+    'Shorts / Track Pants',
+    'Underwear / Innerwear',
+    'Socks (pair)',
+    'Kurti / Salwar',
+    'Dress / Frock',
+    'Hoodie / Sweatshirt',
+    'Jacket / Blazer',
+    'Bed Sheet',
+    'Pillow Cover',
+    'Towel / Bath Towel',
+    'Blanket / Comforter',
+    'Gym Wear / Sportswear',
+  ]
+
   const [bookForm, setBookForm] = useState({
     serviceId: 1, // Wash & Fold
     bagId: 'BAG-8842',
-    itemCategory: 'Daily Casuals & Tops',
-    quantity: 8,
     paymentMode: 'subscription', // 'subscription' (1 cycle deduction) or 'direct' (pay per item)
     deliveryType: 'Hostel Counter Desk',
     timeSlot: 'Today 5:00 PM – 7:00 PM',
     roomNumber: 'Hall of Residence 3 (Block B, Room 304)',
     notes: '',
   })
+
+  // Individual garment item counts — keys are garment names, values are counts
+  const [garmentItems, setGarmentItems] = useState(
+    Object.fromEntries(GARMENT_LIST.map((g) => [g, 0]))
+  )
+
+  // Controls whether the garment sheet is expanded
+  const [garmentSheetOpen, setGarmentSheetOpen] = useState(false)
+
+  // Derived: total garment count across all items
+  const totalGarmentCount = Object.values(garmentItems).reduce((s, v) => s + v, 0)
+
+  function updateGarment(name, delta) {
+    setGarmentItems((prev) => ({ ...prev, [name]: Math.max(0, (prev[name] || 0) + delta) }))
+  }
+
   const [bookSubmitting, setBookSubmitting] = useState(false)
   const [bookSuccess, setBookSuccess] = useState(null)
   const [bookError, setBookError] = useState(null)
@@ -245,6 +275,12 @@ export default function HeroFactory({ services, stats }) {
     setBookError(null)
     setBookSubmitting(true)
 
+    if (totalGarmentCount === 0) {
+      setBookError('Please select at least one garment before confirming.')
+      setBookSubmitting(false)
+      return
+    }
+
     // Generate ER-compliant 6-digit order code (e.g. 482019)
     const generatedOrderCode = String(Math.floor(100000 + Math.random() * 900000))
     const selectedService = services?.find((s) => s.service_id === Number(bookForm.serviceId)) || { service_name: 'Wash & Fold', price: 49 }
@@ -253,7 +289,20 @@ export default function HeroFactory({ services, stats }) {
       : Number(selectedService.price) || 49
 
     const isSub = bookForm.paymentMode === 'subscription'
-    const totalCost = isSub ? 0 : (Number(bookForm.quantity) || 1) * unitPrice
+    const totalCost = isSub ? 0 : totalGarmentCount * unitPrice
+
+    // Build items array from selected garments
+    const selectedGarments = Object.entries(garmentItems)
+      .filter(([, qty]) => qty > 0)
+      .map(([name, qty]) => ({
+        service_id: Number(bookForm.serviceId),
+        item_name: name,
+        category: name,
+        quantity: qty,
+        unit_price: unitPrice,
+      }))
+
+    const garmentSummary = selectedGarments.map((g) => `${g.item_name} ×${g.quantity}`).join(', ')
 
     try {
       const res = await fetch('/api/book', {
@@ -265,15 +314,7 @@ export default function HeroFactory({ services, stats }) {
           delivery_type: bookForm.deliveryType,
           payment_mode: bookForm.paymentMode,
           notes: bookForm.notes,
-          items: [
-            {
-              service_id: Number(bookForm.serviceId),
-              item_name: `${selectedService.service_name} (${bookForm.itemCategory})`,
-              category: bookForm.itemCategory,
-              quantity: Number(bookForm.quantity) || 1,
-              unit_price: unitPrice,
-            },
-          ],
+          items: selectedGarments,
         }),
       })
       const data = await res.json().catch(() => null)
@@ -282,8 +323,8 @@ export default function HeroFactory({ services, stats }) {
         orderId: data?.order_id || generatedOrderCode,
         bagId: bookForm.bagId,
         serviceName: selectedService.service_name,
-        itemCategory: bookForm.itemCategory,
-        quantity: Number(bookForm.quantity) || 1,
+        itemCategory: garmentSummary,
+        quantity: totalGarmentCount,
         deliveryType: bookForm.deliveryType,
         deliveryDate: 'Tomorrow, 6:00 PM (Guaranteed 24h)',
         paymentMode: isSub ? '1 Cycle Deducted (5 Cycles Remaining)' : `₹${totalCost} (Pay at Counter / UPI)`,
@@ -295,8 +336,8 @@ export default function HeroFactory({ services, stats }) {
         orderId: generatedOrderCode,
         bagId: bookForm.bagId,
         serviceName: selectedService.service_name,
-        itemCategory: bookForm.itemCategory,
-        quantity: Number(bookForm.quantity) || 1,
+        itemCategory: garmentSummary,
+        quantity: totalGarmentCount,
         deliveryType: bookForm.deliveryType,
         deliveryDate: 'Tomorrow, 6:00 PM (Guaranteed 24h)',
         paymentMode: isSub ? '1 Cycle Deducted (5 Cycles Remaining)' : `₹${totalCost} (Pay at Counter / UPI)`,
@@ -1102,7 +1143,7 @@ export default function HeroFactory({ services, stats }) {
               exit={{ opacity: 0, scale: 0.94, y: 20 }}
               transition={{ type: "spring", damping: 26, stiffness: 320 }}
               onClick={(e) => e.stopPropagation()}
-              className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
+              className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
               role="dialog"
               aria-modal="true"
               aria-labelledby="complaint-modal-title"
@@ -1168,7 +1209,7 @@ export default function HeroFactory({ services, stats }) {
                         setComplaintForm({
                           orderCode: '482019',
                           bagId: 'BAG-8842',
-                          residenceName: 'Hall of Residence 3 (Block B, Room 304)',
+                          residenceName: 'Boys Hostel 1',
                           issueType: 'Wash Quality / Stains not removed',
                           description: '',
                         })
@@ -1193,16 +1234,9 @@ export default function HeroFactory({ services, stats }) {
                 /* Complaint Form */
                 <div>
                   <div className="mb-5 pr-8">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#FF7A1A]/30 bg-[#FF7A1A]/10 text-[#FF7A1A] text-[10px] font-mono uppercase tracking-widest mb-2.5">
-                      <AlertCircle className="w-3 h-3" />
-                      ACCOUNT_DELETION_REQUEST / SERVICE SUPPORT
-                    </div>
                     <h2 id="complaint-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
                       File a Service Issue
                     </h2>
-                    <p className="mt-1 text-xs text-[#DCD2C4]/70 leading-relaxed font-body">
-                      Report wash quality, delays, missing articles, or submit an account query. Counter staff inspects and responds promptly.
-                    </p>
                   </div>
 
                   {complaintError && (
@@ -1249,10 +1283,13 @@ export default function HeroFactory({ services, stats }) {
                         onChange={(e) => setComplaintForm({ ...complaintForm, residenceName: e.target.value })}
                         className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
                       >
-                        <option value="Hall of Residence 3 (Block B, Room 304)">Hall of Residence 3 (Block B, Room 304)</option>
-                        <option value="Hall of Residence 1 (Block A, Room 112)">Hall of Residence 1 (Block A, Room 112)</option>
-                        <option value="Hall of Residence 2 (Block C, Room 208)">Hall of Residence 2 (Block C, Room 208)</option>
-                        <option value="Oak Hall Graduate Suites (Room 401)">Oak Hall Graduate Suites (Room 401)</option>
+                        <option value="Boys Hostel 1">Boys Hostel 1</option>
+                        <option value="Boys Hostel 2">Boys Hostel 2</option>
+                        <option value="Girls Hostel 1">Girls Hostel 1</option>
+                        <option value="Girls Hostel 2">Girls Hostel 2</option>
+                        <option value="2BHK">2BHK</option>
+                        <option value="3BHK">3BHK</option>
+                        <option value="MDC">MDC</option>
                       </select>
                     </div>
 
@@ -1321,7 +1358,7 @@ export default function HeroFactory({ services, stats }) {
               exit={{ opacity: 0, scale: 0.94, y: 20 }}
               transition={{ type: "spring", damping: 26, stiffness: 320 }}
               onClick={(e) => e.stopPropagation()}
-              className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
+              className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
               role="dialog"
               aria-modal="true"
               aria-labelledby="profile-modal-title"
@@ -1342,92 +1379,76 @@ export default function HeroFactory({ services, stats }) {
               </button>
 
               <div className="mb-5 pr-8">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#FF7A1A]/30 bg-[#FF7A1A]/10 text-[#FF7A1A] text-[10px] font-mono uppercase tracking-widest mb-2.5">
-                  <User className="w-3 h-3" />
-                  CUSTOMER · STUDENT RESIDENT RECORD
-                </div>
                 <h2 id="profile-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
                   Resident Profile
                 </h2>
               </div>
 
-              {/* Resident Identity Card */}
-              <div className="p-4 rounded-2xl bg-black/60 border border-[#F4F1EA]/10 mb-4 flex items-center gap-4">
-                <div className="w-14 h-14 rounded-2xl bg-[#FF7A1A]/20 border border-[#FF7A1A]/40 flex items-center justify-center text-xl font-display font-bold text-[#FF7A1A]">
-                  HS
-                </div>
-                <div className="flex-1 min-w-0">
+              {/* Box 1: Personal & Residence Details */}
+              <div className="p-4 rounded-2xl bg-black/60 border border-[#F4F1EA]/15 space-y-2.5 text-xs mb-3">
+                <div className="flex items-center justify-between pb-2.5 border-b border-[#F4F1EA]/10">
+                  <span className="text-[#DCD2C4]/70 font-mono text-[11px] uppercase">Full Name</span>
                   <div className="flex items-center gap-2">
-                    <h3 className="text-base font-display font-bold text-[#F4F1EA] truncate">Heramb Sharma</h3>
+                    <span className="font-semibold text-[#F4F1EA]">Heramb Sharma</span>
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/30 text-[#22C55E]">
                       Active
                     </span>
                   </div>
-                  <p className="text-xs text-[#DCD2C4]/70 font-mono mt-0.5">customer_id: CUST-1042 · Roll: 2025BTECH041</p>
-                  <div className="flex items-center gap-2 mt-1 text-[11px] text-[#FF7A1A]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] animate-pulse" />
-                    <span className="font-mono font-bold">Laundry Bag Tag: BAG-8842 (RFID Active)</span>
-                  </div>
                 </div>
-              </div>
 
-              {/* Residence & Contact info */}
-              <div className="space-y-2 mb-4 text-xs">
-                <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/5">
-                  <div className="flex items-center gap-2 text-[#DCD2C4]/70">
-                    <MapPin className="w-3.5 h-3.5 text-[#FF7A1A]" />
-                    <span>Campus & Residence</span>
-                  </div>
-                  <span className="font-semibold text-[#F4F1EA]">Main Campus · Hall 3 (Block B, 304)</span>
+                <div className="flex items-center justify-between pb-2.5 border-b border-[#F4F1EA]/10">
+                  <span className="text-[#DCD2C4]/70 font-mono text-[11px] uppercase">Roll Number</span>
+                  <span className="font-mono text-[#DCD2C4]">2025BTECH041</span>
                 </div>
-                <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/5">
-                  <div className="flex items-center gap-2 text-[#DCD2C4]/70">
-                    <Phone className="w-3.5 h-3.5 text-[#FF7A1A]" />
-                    <span>Phone</span>
-                  </div>
+
+                <div className="flex items-center justify-between pb-2.5 border-b border-[#F4F1EA]/10">
+                  <span className="text-[#DCD2C4]/70 font-mono text-[11px] uppercase">Phone</span>
                   <span className="font-mono text-[#F4F1EA]">+91 98765 43210</span>
                 </div>
-                <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/5">
-                  <div className="flex items-center gap-2 text-[#DCD2C4]/70">
-                    <Mail className="w-3.5 h-3.5 text-[#FF7A1A]" />
-                    <span>Email</span>
-                  </div>
-                  <span className="font-mono text-[#F4F1EA]">heramb.sharma@hostel.edu</span>
+
+                <div className="flex items-center justify-between pb-2.5 border-b border-[#F4F1EA]/10">
+                  <span className="text-[#DCD2C4]/70 font-mono text-[11px] uppercase">University Email</span>
+                  <span className="font-mono text-[#DCD2C4]">heramb.sharma@hostel.edu</span>
+                </div>
+
+                <div className="flex items-center justify-between pt-0.5">
+                  <span className="text-[#DCD2C4]/70 font-mono text-[11px] uppercase">Residence</span>
+                  <span className="font-medium text-[#F4F1EA]">Main Campus · Hall 3 (Block B, 304)</span>
                 </div>
               </div>
 
-              {/* CUSTOMER_SUBSCRIPTION & SUBSCRIPTION_PLAN card */}
-              <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#18181B] to-[#0E0E10] border border-[#FF7A1A]/30 mb-4">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-[#FF7A1A]" />
-                    <span className="text-xs font-display font-bold text-[#F4F1EA]">Campus Pro Subscription</span>
-                  </div>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FF7A1A]/15 border border-[#FF7A1A]/40 text-[#FF7A1A]">
-                    6 Cycles Left
-                  </span>
+              {/* Box 2: Customer ID & Bag ID */}
+              <div className="p-4 rounded-2xl bg-black/60 border border-[#F4F1EA]/15 space-y-2.5 text-xs mb-3">
+                <div className="flex items-center justify-between pb-2.5 border-b border-[#F4F1EA]/10">
+                  <span className="text-[#DCD2C4]/70 font-mono text-[11px] uppercase">Customer ID</span>
+                  <span className="font-mono font-bold text-[#FF7A1A]">CUST-1042</span>
                 </div>
-                {/* Cycles Gauge */}
-                <div className="w-full bg-black/60 rounded-full h-2 mb-2 overflow-hidden border border-[#F4F1EA]/10">
-                  <div className="bg-[#FF7A1A] h-full rounded-full transition-all" style={{ width: '70%' }} />
+
+                <div className="flex items-center justify-between pt-0.5">
+                  <span className="text-[#DCD2C4]/70 font-mono text-[11px] uppercase">Bag ID</span>
+                  <span className="font-mono font-bold text-[#22C55E]">BAG-8842</span>
                 </div>
-                <div className="flex items-center justify-between text-[10px] font-mono text-[#DCD2C4]/70">
-                  <span>cycles_used: 14 / 20</span>
-                  <span>valid: 01 Oct – 30 Nov 2026</span>
+              </div>
+
+              {/* Subscription Card */}
+              <div className="p-4 rounded-2xl bg-black/60 border border-[#F4F1EA]/15 space-y-2 text-xs mb-4">
+                <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
+                  <span className="text-[#DCD2C4]/70 font-mono text-[11px] uppercase">Subscription Plan</span>
+                  <span className="font-medium text-[#FF7A1A]">Student — 30 cycles per year</span>
                 </div>
-                <div className="mt-2 pt-2 border-t border-[#F4F1EA]/10 flex items-center justify-between text-[10px] text-[#A89F91]">
-                  <span>Last Payment: ₹899 (UPI)</span>
-                  <span className="text-[#22C55E] font-mono">STATUS: SUCCESS</span>
+                <div className="flex items-center justify-between text-[11px] font-mono text-[#DCD2C4]/70 pt-0.5">
+                  <span>14 cycles used · 6 remaining</span>
+                  <span>Valid: 01 Oct – 30 Nov 2026</span>
                 </div>
               </div>
 
               {/* Recent Orders History */}
-              <div className="mb-5">
+              <div className="mb-5 p-3.5 rounded-2xl bg-black/60 border border-[#F4F1EA]/15 text-xs">
                 <span className="text-[10px] uppercase font-mono text-[#DCD2C4]/60 tracking-wider block mb-2">
-                  Recent Orders (LAUNDRY_ORDER)
+                  Recent Orders
                 </span>
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/5 text-xs">
+                  <div className="flex items-center justify-between p-2 rounded-xl bg-[#141416] border border-[#F4F1EA]/5 text-xs">
                     <div className="flex items-center gap-2">
                       <span className="font-mono text-[#FF7A1A] font-bold">#482019</span>
                       <span className="text-[#F4F1EA]">Eco Wash Cycle</span>
@@ -1435,7 +1456,7 @@ export default function HeroFactory({ services, stats }) {
                     </div>
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FF7A1A]/15 text-[#FF7A1A]">In Wash</span>
                   </div>
-                  <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/5 text-xs">
+                  <div className="flex items-center justify-between p-2 rounded-xl bg-[#141416] border border-[#F4F1EA]/5 text-xs">
                     <div className="flex items-center gap-2">
                       <span className="font-mono text-[#DCD2C4] font-bold">#104249</span>
                       <span className="text-[#F4F1EA]">Steam Press & Iron</span>
@@ -1446,29 +1467,21 @@ export default function HeroFactory({ services, stats }) {
                 </div>
               </div>
 
-              {/* Action Buttons */}
-              <div className="flex flex-col sm:flex-row gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('track')}
-                  className="flex-1 py-2.5 rounded-full border border-[#FF7A1A]/30 bg-[#FF7A1A]/10 text-[#FF7A1A] text-xs font-semibold hover:bg-[#FF7A1A]/20 transition cursor-pointer text-center"
-                >
-                  Track Active (#482019)
-                </button>
+              {/* Action Buttons (Matches Register Modal) */}
+              <div className="flex gap-3 w-full">
                 <button
                   type="button"
                   onClick={() => setActiveModal('book')}
-                  className="flex-1 py-2.5 rounded-full bg-[#F4F1EA] text-black text-xs font-display font-bold hover:bg-[#FF7A1A] transition cursor-pointer text-center"
+                  className="flex-1 py-3 rounded-full bg-[#FF7A1A] text-black text-xs font-display font-bold hover:bg-[#ff8c38] transition shadow-md cursor-pointer text-center"
                 >
-                  Book New Drop-off
+                  Book Drop-off →
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveModal('complaint')}
-                  className="py-2.5 px-3 rounded-full border border-[#F4F1EA]/15 text-[#DCD2C4]/70 text-xs hover:text-[#F4F1EA] hover:border-[#F4F1EA]/30 transition cursor-pointer text-center"
-                  title="File issue or account deletion request"
+                  onClick={() => setActiveModal('track')}
+                  className="flex-1 py-3 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs font-semibold hover:border-[#FF7A1A]/40 transition cursor-pointer text-center"
                 >
-                  Help
+                  Track Active (#482019)
                 </button>
               </div>
             </motion.div>
@@ -1483,7 +1496,7 @@ export default function HeroFactory({ services, stats }) {
               exit={{ opacity: 0, scale: 0.94, y: 20 }}
               transition={{ type: "spring", damping: 26, stiffness: 320 }}
               onClick={(e) => e.stopPropagation()}
-              className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
+              className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
               role="dialog"
               aria-modal="true"
               aria-labelledby="book-modal-title"
@@ -1523,10 +1536,6 @@ export default function HeroFactory({ services, stats }) {
                     <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
                       <span className="text-[#DCD2C4]/70">Laundry Bag Tag (bag_id)</span>
                       <span className="font-mono font-bold text-[#22C55E]">{bookSuccess.bagId}</span>
-                    </div>
-                    <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                      <span className="text-[#DCD2C4]/70">Selected Care (SERVICE)</span>
-                      <span className="font-medium text-[#F4F1EA]">{bookSuccess.serviceName}</span>
                     </div>
                     <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
                       <span className="text-[#DCD2C4]/70">Item Count & Category</span>
@@ -1571,16 +1580,9 @@ export default function HeroFactory({ services, stats }) {
               ) : (
                 <div>
                   <div className="mb-5 pr-8">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#FF7A1A]/30 bg-[#FF7A1A]/10 text-[#FF7A1A] text-[10px] font-mono uppercase tracking-widest mb-2.5">
-                      <ShoppingBag className="w-3 h-3" />
-                      LAUNDRY_ORDER · 24-HOUR TURNAROUND
-                    </div>
                     <h2 id="book-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
                       Book a Drop-off
                     </h2>
-                    <p className="mt-1 text-xs text-[#DCD2C4]/70 leading-relaxed font-body">
-                      Select your fabric care service and drop your laundry bag at your hostel counter desk.
-                    </p>
                   </div>
 
                   {bookError && (
@@ -1603,78 +1605,94 @@ export default function HeroFactory({ services, stats }) {
                       </div>
                     </div>
 
-                    {/* Care Service Selection (SERVICE) */}
+                    {/* Garment Item Selector — collapsed accordion */}
                     <div>
-                      <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        Fabric Care Service (SERVICE) *
-                      </label>
-                      <div className="grid grid-cols-2 gap-2">
-                        {[
-                          { id: 1, name: 'Wash & Fold', price: '₹49 / load', desc: 'Eco bio-wash cycle' },
-                          { id: 2, name: 'Tumble Dry & Fluff', price: '₹39 / load', desc: 'Gentle moisture extraction' },
-                          { id: 3, name: 'Steam Press & Iron', price: '₹29 / load', desc: 'Wrinkle-free crisp finish' },
-                          { id: 4, name: 'Express 12H Full Care', price: '₹99 / load', desc: 'Wash + Dry + Press priority' },
-                        ].map((s) => (
-                          <div
-                            key={s.id}
-                            onClick={() => setBookForm({ ...bookForm, serviceId: s.id })}
-                            className={`p-2.5 rounded-xl border text-xs cursor-pointer transition flex flex-col justify-between ${
-                              bookForm.serviceId === s.id
-                                ? 'border-[#FF7A1A] bg-[#FF7A1A]/10 text-[#F4F1EA]'
-                                : 'border-[#F4F1EA]/10 bg-[#141416] text-[#DCD2C4]/70 hover:border-[#F4F1EA]/30'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between mb-1">
-                              <span className="font-semibold">{s.name}</span>
-                              <span className="font-mono text-[#FF7A1A] font-bold text-[11px]">{s.price}</span>
-                            </div>
-                            <span className="text-[10px] text-[#A89F91]">{s.desc}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Item Category (ITEM) & Garment Count (total_count) */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Garment Category (ITEM)
+                      <div className="flex items-center justify-between mb-2">
+                        <label className="text-[11px] font-mono uppercase text-[#DCD2C4]/70">
+                          Select Items
                         </label>
-                        <select
-                          value={bookForm.itemCategory}
-                          onChange={(e) => setBookForm({ ...bookForm, itemCategory: e.target.value })}
-                          className="w-full px-3 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
-                        >
-                          <option value="Daily Casuals & Tops">Daily Casuals & Tops</option>
-                          <option value="Trousers, Jeans & Formals">Trousers, Jeans & Formals</option>
-                          <option value="Bedding, Linens & Towels">Bedding, Linens & Towels</option>
-                          <option value="Delicates & Woolens">Delicates & Woolens</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                          Approx. Garments (total_count)
-                        </label>
-                        <div className="flex items-center bg-black/60 border border-[#F4F1EA]/15 rounded-xl p-1">
-                          <button
-                            type="button"
-                            onClick={() => setBookForm({ ...bookForm, quantity: Math.max(1, bookForm.quantity - 1) })}
-                            className="w-8 h-8 rounded-lg bg-[#141416] text-[#F4F1EA] text-sm hover:bg-[#FF7A1A] hover:text-black transition cursor-pointer"
-                          >
-                            -
-                          </button>
-                          <span className="flex-1 text-center font-mono font-bold text-sm text-[#F4F1EA]">
-                            {bookForm.quantity} pcs
+                        {totalGarmentCount > 0 && (
+                          <span className="text-[11px] font-mono text-[#FF7A1A] font-bold">
+                            {totalGarmentCount} pcs selected
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => setBookForm({ ...bookForm, quantity: bookForm.quantity + 1 })}
-                            className="w-8 h-8 rounded-lg bg-[#141416] text-[#F4F1EA] text-sm hover:bg-[#FF7A1A] hover:text-black transition cursor-pointer"
-                          >
-                            +
-                          </button>
-                        </div>
+                        )}
                       </div>
+
+                      {/* Collapsed trigger row */}
+                      <button
+                        type="button"
+                        onClick={() => setGarmentSheetOpen((o) => !o)}
+                        className="w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl border border-dashed border-[#F4F1EA]/20 bg-black/40 hover:border-[#FF7A1A]/50 hover:bg-[#FF7A1A]/5 transition-all cursor-pointer group"
+                      >
+                        {/* Icon */}
+                        <div className="w-9 h-9 rounded-xl border border-[#F4F1EA]/15 bg-[#141416] flex items-center justify-center flex-shrink-0 group-hover:border-[#FF7A1A]/40 transition">
+                          <ShoppingBag className="w-4 h-4 text-[#FF7A1A]" />
+                        </div>
+                        {/* Text */}
+                        <div className="flex-1 text-left">
+                          <p className="text-sm font-semibold text-[#FF7A1A]">Add Laundry Items</p>
+                          <p className="text-[11px] text-[#DCD2C4]/60">
+                            {totalGarmentCount > 0
+                              ? `${totalGarmentCount} items selected — tap to edit`
+                              : 'Select individual items and quantities'}
+                          </p>
+                        </div>
+                        {/* Arrow — rotates when open */}
+                        <motion.div
+                          animate={{ rotate: garmentSheetOpen ? 90 : 0 }}
+                          transition={{ duration: 0.2 }}
+                        >
+                          <ChevronRight className="w-4 h-4 text-[#DCD2C4]/50 group-hover:text-[#FF7A1A] transition" />
+                        </motion.div>
+                      </button>
+
+                      {/* Expandable item list */}
+                      <AnimatePresence initial={false}>
+                        {garmentSheetOpen && (
+                          <motion.div
+                            key="garment-sheet"
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.28, ease: [0.4, 0, 0.2, 1] }}
+                            className="overflow-hidden"
+                          >
+                            <div className="mt-2 rounded-2xl bg-black/60 border border-[#F4F1EA]/15 overflow-hidden">
+                              <div className="max-h-60 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden divide-y divide-[#F4F1EA]/8">
+                                {GARMENT_LIST.map((name) => (
+                                  <div key={name} className="flex items-center justify-between px-3.5 py-2.5">
+                                    <span className="text-xs text-[#DCD2C4] font-medium">{name}</span>
+                                    <div className="flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => updateGarment(name, -1)}
+                                        className="w-7 h-7 rounded-lg bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-sm font-bold hover:bg-[#FF7A1A] hover:text-black hover:border-[#FF7A1A] transition cursor-pointer flex items-center justify-center"
+                                      >
+                                        −
+                                      </button>
+                                      <span className="w-6 text-center font-mono font-bold text-sm text-[#F4F1EA]">
+                                        {garmentItems[name]}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => updateGarment(name, 1)}
+                                        className="w-7 h-7 rounded-lg bg-[#FF7A1A] text-black text-sm font-bold hover:bg-[#ff8c38] transition cursor-pointer flex items-center justify-center"
+                                      >
+                                        +
+                                      </button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                              {/* Total count footer */}
+                              <div className="flex items-center justify-between px-3.5 py-2.5 bg-[#FF7A1A]/10 border-t border-[#FF7A1A]/20">
+                                <span className="text-[11px] font-mono uppercase text-[#FF7A1A]/80 tracking-wider">Total Count</span>
+                                <span className="font-mono font-bold text-[#FF7A1A] text-sm">{totalGarmentCount} pcs</span>
+                              </div>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
                     </div>
 
                     {/* Delivery & Payment Mode (DELIVERY & CUSTOMER_SUBSCRIPTION) */}
@@ -1753,7 +1771,7 @@ export default function HeroFactory({ services, stats }) {
               exit={{ opacity: 0, scale: 0.94, y: 20 }}
               transition={{ type: "spring", damping: 26, stiffness: 320 }}
               onClick={(e) => e.stopPropagation()}
-              className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
+              className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
               role="dialog"
               aria-modal="true"
               aria-labelledby="register-modal-title"
