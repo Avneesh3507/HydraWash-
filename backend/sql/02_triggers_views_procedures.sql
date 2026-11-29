@@ -182,7 +182,7 @@ SELECT cs.customer_id, cs.subscription_id, sp.plan_name,
 
 CREATE OR REPLACE VIEW v_staff_queue AS
 SELECT o.order_code, o.order_date, o.status, o.total_count,
-       c.name AS customer, c.bag_id, ca.campus_name, r.residence_name
+       c.name AS customer, c.bag_id, c.room_number, ca.campus_name, r.residence_name
   FROM laundry_order o
   JOIN customer  c  ON c.customer_id  = o.customer_id
   JOIN residence r  ON r.residence_id = c.residence_id
@@ -198,9 +198,19 @@ SELECT DATE(order_date) AS day,
   FROM laundry_order
  GROUP BY DATE(order_date);
 
+CREATE OR REPLACE VIEW v_order_item_details AS
+SELECT oi.order_item_id, oi.order_id, o.order_code,
+       i.item_id, i.item_name, i.category,
+       s.service_id, s.service_name,
+       oi.quantity, oi.unit_price, oi.subtotal
+  FROM order_item oi
+  JOIN laundry_order o ON o.order_id   = oi.order_id
+  JOIN item          i ON i.item_id    = oi.item_id
+  JOIN service       s ON s.service_id = oi.service_id;
+
 CREATE OR REPLACE VIEW v_order_summary AS
 SELECT o.order_id, o.order_code, o.customer_id, c.name AS customer_name, c.bag_id,
-       c.email AS customer_email, c.phone AS customer_phone,
+       c.email AS customer_email, c.phone AS customer_phone, c.room_number,
        CONCAT(ca.campus_name, ' - ', r.residence_name) AS customer_residence,
        o.order_date, o.status AS order_status, o.total_count, o.total_amount, o.updated_at
   FROM laundry_order o

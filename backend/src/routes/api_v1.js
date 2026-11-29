@@ -227,13 +227,15 @@ router.get('/track/:id', async (req, res) => {
 // ── POST /api/register ────────────────────────────────────────────────────────
 // University-email signup persisted to MySQL + returns real JWT session token
 router.post('/register', async (req, res) => {
-  const { name, email, phone, password, roll_number, campus_name, residence_name, plan, plan_id } = req.body;
+  const { name, email, phone, password, roll_number, room_number, campus_name, residence_name, plan, plan_id } = req.body;
   const targetName = String(name || '').trim();
   const targetEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
   const targetPhone = String(phone || '').trim();
   const targetPassword = String(password || '');
   const targetCampus = String(campus_name || '').trim();
   const targetResidence = String(residence_name || '').trim();
+  const targetRoll = roll_number ? String(roll_number).trim() : null;
+  const targetRoom = room_number ? String(room_number).trim() : null;
   const targetPlan = plan_id || plan;
 
   if (!targetName || !targetEmail || !targetPhone || !targetPassword || !targetCampus || !targetResidence || !String(targetPlan || '').trim()) {
@@ -269,9 +271,9 @@ router.post('/register', async (req, res) => {
     const passwordHash = await bcrypt.hash(targetPassword, 10);
 
     const [custResult] = await conn.query(
-      `INSERT INTO customer (bag_id, name, email, phone, roll_number, password_hash, residence_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [bagId, targetName, targetEmail, targetPhone, roll_number ? String(roll_number).trim() : null, passwordHash, residenceId]
+      `INSERT INTO customer (bag_id, name, email, phone, roll_number, room_number, password_hash, residence_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [bagId, targetName, targetEmail, targetPhone, targetRoll, targetRoom, passwordHash, residenceId]
     );
     const customerId = custResult.insertId;
 
@@ -291,7 +293,8 @@ router.post('/register', async (req, res) => {
       bag_id: bagId,
       name: targetName,
       email: targetEmail,
-      roll_number: roll_number ? String(roll_number).trim() : null,
+      roll_number: targetRoll,
+      room_number: targetRoom,
       campus: targetCampus,
       residence: targetResidence,
       plan: matchedPlan?.plan_name || null,

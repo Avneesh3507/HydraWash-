@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const dotenv = require('dotenv');
 const mysql = require('mysql2/promise');
+const { splitSqlWithDelimiters, runSqlFile } = require('../src/utils/sqlRunner');
 
 for (const envPath of [
   path.resolve(__dirname, '../.env'),
@@ -18,58 +19,11 @@ for (const envPath of [
   }
 }
 
-/**
- * Parses a MySQL Workbench script into executable SQL statements, respecting
- * single-quoted strings, `--` / `#` line comments, and client `DELIMITER $$` blocks.
- */
-function splitSqlWithDelimiters(sqlText) {
-  const statements = [];
-  let delimiter = ';';
-  let buffer = '';
-
-  const lines = sqlText.split(/\r?\n/);
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    const delimMatch = /^DELIMITER\s+(\S+)$/i.exec(trimmed);
-    if (delimMatch) {
-      if (buffer.trim()) {
-        statements.push(buffer.trim());
-        buffer = '';
-      }
-      delimiter = delimMatch[1];
-      continue;
-    }
-
-    // Skip standalone comment-only lines so semicolons in comments don't split statements
-    if (trimmed === '' || trimmed.startsWith('--') || trimmed.startsWith('#')) {
-      continue;
-    }
-
-    buffer += rawLine + '\n';
-
-    // Strip trailing inline `-- ...` comment before checking delimiter at end of line
-    const codePortion = rawLine.replace(/--.*$/, '').trimEnd();
-    if (codePortion.endsWith(delimiter)) {
-      const idx = buffer.lastIndexOf(delimiter);
-      const stmt = buffer.slice(0, idx).trim();
-      if (stmt) statements.push(stmt);
-      buffer = '';
-    }
-  }
-
-  if (buffer.trim()) statements.push(buffer.trim());
-  return statements;
-}
-
-async function runSqlFile(connection, filePath) {
+async function applyScript(connection, filePath) {
   if (!fs.existsSync(filePath)) return;
   console.log(`Applying ${path.basename(filePath)}...`);
-  const sqlText = fs.readFileSync(filePath, 'utf8');
-  const statements = splitSqlWithDelimiters(sqlText);
-  for (const stmt of statements) {
-    await connection.query(stmt);
-  }
-  console.log(`${path.basename(filePath)} applied (${statements.length} statements).`);
+  const count = await runSqlFile(connection, filePath);
+  console.log(`${path.basename(filePath)} applied (${count} statements).`);
 }
 
 async function initDB() {
@@ -86,9 +40,9 @@ async function initDB() {
     });
     console.log('Connected to MySQL server.');
 
-    await runSqlFile(connection, path.resolve(__dirname, '../sql/01_schema.sql'));
-    await runSqlFile(connection, path.resolve(__dirname, '../sql/02_triggers_views_procedures.sql'));
-    await runSqlFile(connection, path.resolve(__dirname, '../sql/03_seed.sql'));
+    await applyScript(connection, path.resolve(__dirname, '../sql/01_schema.sql'));
+    await applyScript(connection, path.resolve(__dirname, '../sql/02_triggers_views_procedures.sql'));
+    await applyScript(connection, path.resolve(__dirname, '../sql/03_seed.sql'));
 
     console.log('Database initialization complete (hydrawash_db).');
   } catch (err) {

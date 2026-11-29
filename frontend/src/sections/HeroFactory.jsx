@@ -165,7 +165,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
   const [orderFilter, setOrderFilter] = useState({ status: '', q: '' })
   const [myNotifications, setMyNotifications] = useState([])
   const [myComplaints, setMyComplaints] = useState([])
-  const [editProfileForm, setEditProfileForm] = useState({ name: '', phone: '', campusName: '', residenceName: '' })
+  const [editProfileForm, setEditProfileForm] = useState({ name: '', phone: '', campusName: '', residenceName: '', roomNumber: '' })
   const [profileSaveMsg, setProfileSaveMsg] = useState(null)
   const [profileSaveErr, setProfileSaveErr] = useState(null)
   const [profileSaving, setProfileSaving] = useState(false)
@@ -284,6 +284,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
         phone: me?.phone || '',
         campusName: me?.campus || '',
         residenceName: me?.residence || '',
+        roomNumber: me?.room_number || '',
       })
       setBookForm((prev) => ({ ...prev, bagId: me?.bag_id || '' }))
       setComplaintForm((prev) => ({ ...prev, bagId: me?.bag_id || '' }))
@@ -747,6 +748,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
         phone: editProfileForm.phone.trim(),
         campus_name: editProfileForm.campusName,
         residence_name: editProfileForm.residenceName,
+        room_number: editProfileForm.roomNumber.trim(),
       })
       await loadSession()
       setProfileSaveMsg('Profile details saved.')
@@ -1791,7 +1793,9 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                             <div className="flex items-center gap-2 mt-1 text-[11px] text-[#FF7A1A]">
                               <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] animate-pulse" />
                               <span className="font-mono font-bold">Bag ID: {profileData.bag_id}</span>
-                              <span className="text-[#A89F91]">· {profileData.campus} ({profileData.residence})</span>
+                              <span className="text-[#A89F91]">
+                                · {profileData.campus} ({profileData.residence}{profileData.room_number ? `, ${profileData.room_number}` : ''})
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -2036,6 +2040,16 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                                   {RESIDENCE_OPTIONS.map((r) => <option key={r} value={r}>{r}</option>)}
                                 </select>
                               </div>
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-mono uppercase text-[#DCD2C4]/70 mb-1">Room No.</label>
+                              <input
+                                type="text"
+                                placeholder="Enter room no. (optional)"
+                                value={editProfileForm.roomNumber}
+                                onChange={(e) => setEditProfileForm({ ...editProfileForm, roomNumber: e.target.value })}
+                                className="w-full px-3 py-2 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] font-mono"
+                              />
                             </div>
                             <div className="flex items-center justify-between pt-1">
                               <button

@@ -8,7 +8,7 @@ const { isPhone } = require('../utils/helpers');
 router.use(requireAuth('customer'));
 
 const PROFILE_SQL = `
-  SELECT c.customer_id, c.name, c.email, c.phone, c.roll_number, c.bag_id, c.profile_photo, c.account_status,
+  SELECT c.customer_id, c.name, c.email, c.phone, c.roll_number, c.room_number, c.bag_id, c.profile_photo, c.account_status,
          ca.campus_name AS campus, r.residence_name AS residence, r.residence_id
     FROM customer c
     JOIN residence r ON r.residence_id = c.residence_id
@@ -31,7 +31,7 @@ router.get('/', asyncHandler(async (req, res) => {
 
 // PATCH /api/me -> edit profile
 router.patch('/', asyncHandler(async (req, res) => {
-  const { name, phone, residence_id, campus_name, residence_name, profile_photo } = req.body;
+  const { name, phone, room_number, residence_id, campus_name, residence_name, profile_photo } = req.body;
   if (phone !== undefined && !isPhone(String(phone))) throw new HttpError(400, 'Invalid phone number');
 
   let resolvedResidenceId = residence_id ?? null;
@@ -62,11 +62,21 @@ router.patch('/', asyncHandler(async (req, res) => {
     }
   }
 
+  const nextRoom = room_number !== undefined ? (String(room_number).trim() || null) : undefined;
   await db.query(
     `UPDATE customer SET name = COALESCE(?, name), phone = COALESCE(?, phone),
+            room_number = CASE WHEN ? THEN ? ELSE room_number END,
             residence_id = COALESCE(?, residence_id), profile_photo = COALESCE(?, profile_photo)
       WHERE customer_id = ?`,
-    [name ? String(name).trim() : null, phone ? String(phone).trim() : null, resolvedResidenceId, profile_photo ?? null, req.user.id]);
+    [
+      name ? String(name).trim() : null,
+      phone ? String(phone).trim() : null,
+      nextRoom !== undefined ? 1 : 0,
+      nextRoom ?? null,
+      resolvedResidenceId,
+      profile_photo ?? null,
+      req.user.id,
+    ]);
   const [[p]] = await db.query(PROFILE_SQL, [req.user.id]);
   res.json(p);
 }));

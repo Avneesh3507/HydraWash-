@@ -26,7 +26,7 @@ router.get('/orders', requireAuth(...ANY_STAFF), asyncHandler(async (req, res) =
                 JOIN residence r ON r.residence_id = c.residence_id WHERE ${clause}`;
   const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total ${base}`, params);
   const [rows] = await db.query(
-    `SELECT o.order_code, o.order_date, o.status, o.total_count, c.name AS customer, c.bag_id, r.residence_name
+    `SELECT o.order_code, o.order_date, o.status, o.total_count, c.name AS customer, c.bag_id, c.room_number, r.residence_name
      ${base} ORDER BY o.order_date DESC, o.order_id DESC LIMIT ? OFFSET ?`, [...params, limit, offset]);
   res.json({ page, limit, total, orders: rows });
 }));
@@ -36,7 +36,7 @@ router.get('/orders/:code', requireAuth(...ANY_STAFF), asyncHandler(async (req, 
   const [[o]] = await db.query(
     `SELECT o.order_id, o.order_code, o.order_date, o.pickup_date, o.delivery_date, o.status,
             o.total_count, o.total_amount, o.remarks,
-            c.name AS customer, c.phone, c.bag_id, r.residence_name
+            c.name AS customer, c.phone, c.bag_id, c.room_number, r.residence_name
        FROM laundry_order o JOIN customer c ON c.customer_id = o.customer_id
        JOIN residence r ON r.residence_id = c.residence_id WHERE o.order_code = ?`, [req.params.code]);
   if (!o) throw new HttpError(404, 'Order not found');
@@ -115,7 +115,7 @@ router.get('/customers', requireAuth(...OPS), asyncHandler(async (req, res) => {
   const { limit, offset } = pageParams(req.query);
   const like = `%${String(req.query.q || '').replace(/[%_]/g, '')}%`;
   const [rows] = await db.query(
-    `SELECT c.customer_id, c.bag_id, c.name, c.email, c.phone, c.account_status, r.residence_name
+    `SELECT c.customer_id, c.bag_id, c.name, c.email, c.phone, c.roll_number, c.room_number, c.account_status, r.residence_name
        FROM customer c JOIN residence r ON r.residence_id = c.residence_id
       WHERE c.name LIKE ? OR c.bag_id LIKE ? OR c.email LIKE ?
       ORDER BY c.name LIMIT ? OFFSET ?`, [like, like, like, limit, offset]);

@@ -23,11 +23,12 @@ CREATE TABLE residence (
 -- ---------- People ---------------------------------------------------
 CREATE TABLE customer (
   customer_id    INT AUTO_INCREMENT PRIMARY KEY,
-  bag_id         VARCHAR(20)  NOT NULL UNIQUE,      -- e.g. JK1016 (laundry bag tag)
+  bag_id         VARCHAR(20)  NOT NULL UNIQUE,      -- e.g. BAG-1042 (laundry bag tag)
   name           VARCHAR(100) NOT NULL,
   email          VARCHAR(120) NOT NULL UNIQUE,
   phone          VARCHAR(20)  NOT NULL,
   roll_number    VARCHAR(30)  NULL,
+  room_number    VARCHAR(30)  NULL,
   password_hash  VARCHAR(255) NOT NULL,
   residence_id   INT NOT NULL,                      -- campus is reached via residence
   profile_photo  VARCHAR(255) NULL,
