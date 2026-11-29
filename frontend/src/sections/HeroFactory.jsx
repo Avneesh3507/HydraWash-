@@ -120,6 +120,7 @@ const EMPTY_REGISTER_FORM = {
   password: '',
   campusName: '',
   residenceName: '',
+  roomNumber: '',
   planId: '',
 }
 
@@ -660,6 +661,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
         roll_number: registerForm.rollNumber.trim(),
         campus_name: candidateCampus,
         residence_name: candidateResidence,
+        room_number: registerForm.roomNumber.trim(),
         plan: candidatePlan,
       })
 
@@ -676,6 +678,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
         email: data.email,
         campus: data.campus,
         residence: data.residence,
+        roomNumber: registerForm.roomNumber.trim(),
         plan: data.plan || candidatePlan,
       })
       setRegisterForm(EMPTY_REGISTER_FORM)
@@ -2545,7 +2548,9 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                           </div>
                           <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
                             <span className="text-[#DCD2C4]/70">Residence</span>
-                            <span className="font-medium text-[#F4F1EA]">{registerSuccess.campus} · {registerSuccess.residence}</span>
+                            <span className="font-medium text-[#F4F1EA]">
+                              {registerSuccess.campus} · {registerSuccess.residence}{registerSuccess.roomNumber ? ` (${registerSuccess.roomNumber})` : ''}
+                            </span>
                           </div>
                           <div className="flex items-center justify-between pt-0.5">
                             <span className="text-[#DCD2C4]/70">Subscription Plan</span>
@@ -2699,23 +2704,37 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                             </div>
                           </div>
 
-                          <div>
-                            <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                              Residence *
-                            </label>
-                            <select
-                              required
-                              value={registerForm.residenceName}
-                              onChange={(e) => setRegisterForm({ ...registerForm, residenceName: e.target.value })}
-                              className={`w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer ${
-                                registerForm.residenceName ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/50'
-                              }`}
-                            >
-                              <option value="" disabled>Select residence</option>
-                              {RESIDENCE_OPTIONS.map((r) => (
-                                <option key={r} value={r}>{r}</option>
-                              ))}
-                            </select>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                                Residence *
+                              </label>
+                              <select
+                                required
+                                value={registerForm.residenceName}
+                                onChange={(e) => setRegisterForm({ ...registerForm, residenceName: e.target.value })}
+                                className={`w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer ${
+                                  registerForm.residenceName ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/50'
+                                }`}
+                              >
+                                <option value="" disabled>Select residence</option>
+                                {RESIDENCE_OPTIONS.map((r) => (
+                                  <option key={r} value={r}>{r}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                                Room No.
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="Enter room no. (optional)"
+                                value={registerForm.roomNumber}
+                                onChange={(e) => setRegisterForm({ ...registerForm, roomNumber: e.target.value })}
+                                className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                              />
+                            </div>
                           </div>
 
                           <div>

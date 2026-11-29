@@ -90,46 +90,52 @@ export default function TrackingWidget({ autoFocus = true, initialOrderCode = ''
           executeTrack()
         }}
         role="search"
-        className="relative flex items-stretch rounded-2xl overflow-hidden bg-[#0A0A0C] border border-[#F4F1EA]/20 focus-within:border-[#FF7A1A] shadow-xl transition-all"
+        className="space-y-3"
       >
-        <label htmlFor="track-input" className="sr-only">Order Code or ID</label>
-        <input
-          ref={inputRef}
-          id="track-input"
-          type="text"
-          placeholder="Enter 6-digit Order Code or Order ID..."
-          value={orderId}
-          onChange={(e) => setOrderId(e.target.value)}
-          className="flex-1 bg-transparent px-5 py-3.5 text-xs sm:text-sm text-[#F4F1EA] placeholder:text-[#A89F91]/50 outline-none font-body"
-          aria-label="Order Code or ID"
-          autoComplete="off"
-        />
+        {/* Input row */}
+        <div className="relative flex items-center rounded-2xl overflow-hidden bg-[#0A0A0C] border border-[#F4F1EA]/20 focus-within:border-[#FF7A1A] shadow-xl transition-all">
+          <label htmlFor="track-input" className="sr-only">Order Code or ID</label>
+          <Search className="w-4 h-4 text-[#A89F91]/60 ml-4 flex-shrink-0" />
+          <input
+            ref={inputRef}
+            id="track-input"
+            type="text"
+            placeholder="Enter 6-digit Order Code or Order ID..."
+            value={orderId}
+            onChange={(e) => setOrderId(e.target.value)}
+            className="flex-1 bg-transparent px-3 py-3.5 text-xs sm:text-sm text-[#F4F1EA] placeholder:text-[#A89F91]/50 outline-none font-body"
+            aria-label="Order Code or ID"
+            autoComplete="off"
+          />
+          {orderId && (
+            <button
+              type="button"
+              onClick={handleReset}
+              className="px-3 text-[#A89F91] hover:text-[#F4F1EA] transition-colors"
+              aria-label="Clear input"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
 
-        {orderId && (
-          <button
-            type="button"
-            onClick={handleReset}
-            className="px-2 text-[#A89F91] hover:text-[#F4F1EA] transition-colors"
-            aria-label="Clear input"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        )}
-
+        {/* Full-width Track button */}
         <button
           type="submit"
           disabled={loading}
-          className="flex-shrink-0 px-6 font-display text-sm font-bold bg-[#F4F1EA] text-black hover:bg-[#FF7A1A] hover:text-black transition-all disabled:opacity-50 flex items-center gap-1.5 shadow-inner"
+          className="w-full py-3.5 rounded-2xl font-display text-sm font-bold bg-[#FF7A1A] text-black hover:bg-[#ff8c38] transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-[0_4px_20px_rgba(255,122,26,0.35)] cursor-pointer"
           aria-label="Track this order"
         >
           {loading ? (
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="animate-spin" aria-hidden="true">
-              <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
-            </svg>
+            <>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="animate-spin" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
+              </svg>
+              <span>Tracking...</span>
+            </>
           ) : (
             <>
-              <span>Track</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <span>Track Order →</span>
             </>
           )}
         </button>
@@ -139,10 +145,10 @@ export default function TrackingWidget({ autoFocus = true, initialOrderCode = ''
       <AnimatePresence>
         {result && (
           <motion.div
-            initial={{ opacity: 0, y: 8, scale: 0.98 }}
+            initial={{ opacity: 0, y: 24, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.98 }}
-            transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, y: 16, scale: 0.98 }}
+            transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
             className="mt-4 rounded-2xl bg-[#0C0C0E]/95 border border-[#F4F1EA]/15 p-5 shadow-2xl backdrop-blur-xl"
             role="status"
             aria-live="polite"
