@@ -1061,7 +1061,7 @@ export default function HeroFactory({ services, stats }) {
             <div
               id="hydrawash-modal-portal"
               style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999999 }}
-              className="fixed inset-0 z-[999999] overflow-y-auto overflow-x-hidden"
+              className="fixed inset-0 z-[999999] overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               {/* Backdrop */}
               <motion.div
@@ -1092,7 +1092,7 @@ export default function HeroFactory({ services, stats }) {
                     exit={{ opacity: 0, scale: 0.94, y: 20 }}
                     transition={{ type: "spring", damping: 26, stiffness: 320 }}
                     onClick={(e) => e.stopPropagation()}
-                    className="pointer-events-auto relative z-10 w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
+                    className="pointer-events-auto relative z-10 w-full max-w-xl max-h-[90vh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="tracking-modal-title"
