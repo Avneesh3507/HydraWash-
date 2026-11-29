@@ -72,6 +72,17 @@ img {
 ::-webkit-scrollbar-thumb        { background: #26211C; border-radius: 9999px; }
 ::-webkit-scrollbar-thumb:hover  { background: #FF7A1A; }
 
+/* Hide scrollbar completely for modal dialogs and portals across all browsers */
+[role="dialog"], #hydrawash-modal-portal {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+[role="dialog"]::-webkit-scrollbar, #hydrawash-modal-portal::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
 /* ── 3. FOCUS ───────────────────────────────────────────────────────────── */
 :focus-visible {
   outline       : 2px solid #FF7A1A;

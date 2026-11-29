@@ -126,6 +126,7 @@ export default function HeroFactory({ services, stats }) {
     email: '',
     campusName: 'Main Campus',
     residenceName: 'Boys Hostel 1',
+    roomNumber: '',
     planId: 'Student — 30 cycles per year',
   })
   const [registerSubmitting, setRegisterSubmitting] = useState(false)
@@ -382,7 +383,8 @@ export default function HeroFactory({ services, stats }) {
           roll_number: registerForm.rollNumber.trim(),
           campus_name: registerForm.campusName,
           residence_name: candidateResidence,
-          address: candidateResidence,
+          room_number: registerForm.roomNumber.trim(),
+          address: registerForm.roomNumber.trim() ? `${candidateResidence} (Room ${registerForm.roomNumber.trim()})` : candidateResidence,
           bag_id: randomBagId,
           plan: registerForm.planId,
           auth_provider: 'University Email',
@@ -1061,7 +1063,7 @@ export default function HeroFactory({ services, stats }) {
             <div
               id="hydrawash-modal-portal"
               style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999999 }}
-              className="fixed inset-0 z-[999999] overflow-y-auto overflow-x-hidden"
+              className="fixed inset-0 z-[999999] overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               {/* Backdrop */}
               <motion.div
@@ -1092,7 +1094,7 @@ export default function HeroFactory({ services, stats }) {
                     exit={{ opacity: 0, scale: 0.94, y: 20 }}
                     transition={{ type: "spring", damping: 26, stiffness: 320 }}
                     onClick={(e) => e.stopPropagation()}
-                    className="pointer-events-auto relative z-10 w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
+                    className="pointer-events-auto relative z-10 w-full max-w-xl max-h-[90vh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="tracking-modal-title"
@@ -1947,23 +1949,38 @@ export default function HeroFactory({ services, stats }) {
                       </div>
                     </div>
 
-                    <div>
-                      <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                        Residence
-                      </label>
-                      <select
-                        value={registerForm.residenceName}
-                        onChange={(e) => setRegisterForm({ ...registerForm, residenceName: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
-                      >
-                        <option value="Boys Hostel 1">Boys Hostel 1</option>
-                        <option value="Boys Hostel 2">Boys Hostel 2</option>
-                        <option value="Girls Hostel 1">Girls Hostel 1</option>
-                        <option value="Girls Hostel 2">Girls Hostel 2</option>
-                        <option value="2BHK">2BHK</option>
-                        <option value="3BHK">3BHK</option>
-                        <option value="MDC">MDC</option>
-                      </select>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                          Residence
+                        </label>
+                        <select
+                          value={registerForm.residenceName}
+                          onChange={(e) => setRegisterForm({ ...registerForm, residenceName: e.target.value })}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer"
+                        >
+                          <option value="Boys Hostel 1">Boys Hostel 1</option>
+                          <option value="Boys Hostel 2">Boys Hostel 2</option>
+                          <option value="Girls Hostel 1">Girls Hostel 1</option>
+                          <option value="Girls Hostel 2">Girls Hostel 2</option>
+                          <option value="2BHK">2BHK</option>
+                          <option value="3BHK">3BHK</option>
+                          <option value="MDC">MDC</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
+                          Room No.
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="please fill your room no."
+                          value={registerForm.roomNumber}
+                          onChange={(e) => setRegisterForm({ ...registerForm, roomNumber: e.target.value })}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
+                        />
+                      </div>
                     </div>
 
                     <div>
