@@ -196,13 +196,14 @@ async function ensureDatabaseSynced() {
         }
       }
 
-      // 4. Non-destructively ensure authentic reference catalogues exist (INSERT IGNORE only)
+      // 5. Non-destructively ensure authentic reference catalogues & admin account exist (INSERT IGNORE only)
       const [campusRows] = await conn.query('SELECT COUNT(*) AS cnt FROM campus');
       const [planRows] = await conn.query(
         "SELECT COUNT(*) AS cnt FROM subscription_plan WHERE plan_name IN ('Student — 30 cycles per year', 'Staff — Free (Unlimited cycles)')"
       );
       const [staffRows] = await conn.query('SELECT COUNT(*) AS cnt FROM staff');
-      if (!campusRows[0]?.cnt || Number(planRows[0]?.cnt) < 2 || !staffRows[0]?.cnt) {
+      const [customAdminRows] = await conn.query("SELECT COUNT(*) AS cnt FROM staff WHERE email = 'abc@example.com'");
+      if (!campusRows[0]?.cnt || Number(planRows[0]?.cnt) < 2 || !staffRows[0]?.cnt || !customAdminRows[0]?.cnt) {
         await runSqlFile(conn, path.resolve(__dirname, '../../sql/seed.sql'), {
           skipUseDatabase: true,
         });

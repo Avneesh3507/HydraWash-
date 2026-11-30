@@ -40,4 +40,5 @@ INSERT INTO subscription_plan (plan_name, wash_cycles, price, validity_days) VAL
 INSERT INTO staff (name, email, phone, password_hash, role, campus_id) VALUES
   ('Counter Admin',    'admin@hydrawash.in',    NULL, '$2b$10$sxMSZBHRZRv043z/.LU1IeEHCXN2Fj4CofhcDCVa4zlzGTd.NNxA6', 'Admin',    1),
   ('Laundry Operator', 'operator@hydrawash.in', NULL, '$2b$10$sxMSZBHRZRv043z/.LU1IeEHCXN2Fj4CofhcDCVa4zlzGTd.NNxA6', 'Operator', 1),
-  ('Delivery Staff',   'delivery@hydrawash.in', NULL, '$2b$10$sxMSZBHRZRv043z/.LU1IeEHCXN2Fj4CofhcDCVa4zlzGTd.NNxA6', 'Delivery', 1);
+  ('Delivery Staff',   'delivery@hydrawash.in', NULL, '$2b$10$sxMSZBHRZRv043z/.LU1IeEHCXN2Fj4CofhcDCVa4zlzGTd.NNxA6', 'Delivery', 1),
+  ('Admin',            'abc@example.com',       NULL, '$2b$10$.ea2o/gyJmQHBC25zesQ9uLIvcwj9MjqpyrAJ5rfT58nYFjXdmRa.', 'Admin',    1);
