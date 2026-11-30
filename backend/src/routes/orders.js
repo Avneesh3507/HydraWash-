@@ -5,6 +5,11 @@ const { requireAuth } = require('../middleware/auth');
 const asyncHandler = require('../utils/asyncHandler');
 const HttpError = require('../utils/httpError');
 const { STATUSES, pageParams, isDate } = require('../utils/helpers');
+const {
+  buildOrderLines,
+  insertOrderItemsAndSyncTotals,
+  ensureInitialOrderHistory,
+} = require('../utils/orderService');
 
 router.use(requireAuth('customer'));
 
@@ -65,20 +70,7 @@ router.post('/', asyncHandler(async (req, res) => {
   if (items.length > 50) throw new HttpError(400, 'Too many different items in one order');
   if (pickup_date && !isDate(pickup_date)) throw new HttpError(400, 'pickup_date must be YYYY-MM-DD');
 
-  // Validate + merge duplicates (same item & service)
   const defaultService = Number(process.env.DEFAULT_SERVICE_ID) || 1;
-  const merged = new Map();
-  for (const it of items) {
-    const item_id = Number(it.item_id);
-    const quantity = Number(it.quantity);
-    const service_id = Number(it.service_id || defaultService);
-    if (!Number.isInteger(item_id) || item_id < 1) throw new HttpError(400, 'Invalid item_id');
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) throw new HttpError(400, 'Quantity must be 1-50');
-    const key = `${item_id}-${service_id}`;
-    merged.set(key, { item_id, service_id, quantity: (merged.get(key)?.quantity || 0) + quantity });
-  }
-  const lines = [...merged.values()];
-
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
@@ -94,13 +86,12 @@ router.post('/', asyncHandler(async (req, res) => {
       throw new HttpError(403, 'All wash cycles in your plan are used');
     }
 
-    // 2. Every item/service must exist and be active
-    const itemIds = [...new Set(lines.map((l) => l.item_id))];
-    const serviceIds = [...new Set(lines.map((l) => l.service_id))];
-    const [okItems] = await conn.query('SELECT item_id FROM item WHERE is_active = TRUE AND item_id IN (?)', [itemIds]);
-    const [okServices] = await conn.query('SELECT service_id FROM service WHERE is_active = TRUE AND service_id IN (?)', [serviceIds]);
-    if (okItems.length !== itemIds.length) throw new HttpError(400, 'One or more items are not available');
-    if (okServices.length !== serviceIds.length) throw new HttpError(400, 'Invalid service selected');
+    // 2. Validate lines, compute prices, total_count, and total_amount in app code (triggerless-safe)
+    const { lines, totalCount, totalAmount } = await buildOrderLines(conn, items, {
+      defaultServiceId: defaultService,
+      maxQty: 50,
+      maxLineItems: 50,
+    });
 
     // 3. Insert the order (retry if the random 6-digit code collides)
     let orderId, orderCode;
@@ -117,9 +108,9 @@ router.post('/', asyncHandler(async (req, res) => {
     }
     if (!orderId) throw new HttpError(500, 'Could not generate an order code, try again');
 
-    // 4. Insert lines (triggers fill unit_price / subtotal and update the order totals)
-    await conn.query('INSERT INTO order_item (order_id, item_id, service_id, quantity) VALUES ?',
-      [lines.map((l) => [orderId, l.item_id, l.service_id, l.quantity])]);
+    // 4. Insert priced order items, update order totals, and ensure initial history row
+    await insertOrderItemsAndSyncTotals(conn, orderId, lines, totalCount, totalAmount);
+    await ensureInitialOrderHistory(conn, orderId, 'Created', 'Order created');
 
     // 5. Use one wash cycle
     await conn.query('UPDATE customer_subscription SET cycles_used = cycles_used + 1 WHERE subscription_id = ?',

@@ -14,6 +14,14 @@ for (const envPath of [
   }
 }
 
+function shouldUseSsl(host, explicitFlag) {
+  if (explicitFlag !== undefined && explicitFlag !== null && explicitFlag !== '') {
+    const lower = String(explicitFlag).toLowerCase();
+    return lower !== 'false' && lower !== '0' && lower !== 'disable';
+  }
+  return Boolean(host && host !== '127.0.0.1' && host !== 'localhost' && host !== '::1');
+}
+
 function resolveDbSettings() {
   const connUri = process.env.DATABASE_URL || process.env.MYSQL_URL || process.env.MYSQL_PUBLIC_URL || '';
   if (connUri) {
@@ -21,7 +29,7 @@ function resolveDbSettings() {
       const u = new URL(connUri);
       const rawName = u.pathname.replace(/^\/+/, '') || process.env.DB_NAME || 'hydrawash_db';
       const dbName = /^[a-zA-Z0-9_]+$/.test(rawName) ? rawName : 'hydrawash_db';
-      const sslParam = u.searchParams.get('ssl') || u.searchParams.get('sslmode') || process.env.DB_SSL;
+      const sslParam = u.searchParams.get('ssl') || u.searchParams.get('sslmode') || process.env.DB_SSL || process.env.MYSQL_SSL;
       return {
         configured: true,
         host: u.hostname,
@@ -29,24 +37,25 @@ function resolveDbSettings() {
         user: decodeURIComponent(u.username || 'root'),
         password: decodeURIComponent(u.password || ''),
         database: dbName,
-        ssl: sslParam && sslParam !== 'false' && sslParam !== 'disable' ? { rejectUnauthorized: false } : undefined,
+        ssl: shouldUseSsl(u.hostname, sslParam) ? { rejectUnauthorized: false } : undefined,
       };
     } catch {
       // fall through to individual env vars
     }
   }
 
+  const host = process.env.DB_HOST || '127.0.0.1';
   const rawDbName = process.env.DB_NAME || 'hydrawash_db';
   const dbName = /^[a-zA-Z0-9_]+$/.test(rawDbName) ? rawDbName : 'hydrawash_db';
-  const sslFlag = String(process.env.DB_SSL || process.env.MYSQL_SSL || '').toLowerCase() === 'true';
+  const explicitSsl = process.env.DB_SSL || process.env.MYSQL_SSL;
   return {
     configured: Boolean(process.env.DB_HOST || !process.env.VERCEL),
-    host: process.env.DB_HOST || '127.0.0.1',
+    host,
     port: Number(process.env.DB_PORT) || 3306,
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     database: dbName,
-    ssl: sslFlag ? { rejectUnauthorized: false } : undefined,
+    ssl: shouldUseSsl(host, explicitSsl) ? { rejectUnauthorized: false } : undefined,
   };
 }
 
@@ -99,15 +108,29 @@ async function ensureDatabaseSynced() {
       password: DB_CFG.password,
       ssl: DB_CFG.ssl,
       charset: 'utf8mb4',
-      connectTimeout: 4000,
+      connectTimeout: 8000,
       multipleStatements: true,
     });
 
     try {
-      await conn.query(
-        `CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
-      );
+      try {
+        await conn.query(
+          `CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+        );
+      } catch (err) {
+        if (
+          err.code !== 'ER_DBACCESS_DENIED_ERROR' &&
+          err.code !== 'ER_SPECIFIC_ACCESS_DENIED_ERROR' &&
+          err.code !== 'ER_ACCESS_DENIED_ERROR' &&
+          err.code !== 'ER_CANT_CREATE_DB'
+        ) {
+          throw err;
+        }
+      }
       await conn.query(`USE \`${DB_NAME}\``);
+      const [[dbRow]] = await conn.query('SELECT DATABASE() AS db, VERSION() AS version');
+      const activeDb = dbRow?.db || DB_NAME;
+      const supportsRoutines = !/tidb|vitess/i.test(String(dbRow?.version || ''));
 
       // 1. Create missing tables & views safely (skip DROP DATABASE)
       const [tables] = await conn.query("SHOW TABLES LIKE 'customer'");
@@ -122,32 +145,44 @@ async function ensureDatabaseSynced() {
       const [roomCol] = await conn.query(
         `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
           WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'customer' AND COLUMN_NAME = 'room_number'`,
-        [DB_NAME]
+        [activeDb]
       );
       if (!roomCol[0]?.cnt) {
         await conn.query('ALTER TABLE customer ADD COLUMN room_number VARCHAR(30) NULL AFTER roll_number');
       }
 
-      // 3. Ensure triggers, procedures & updated Workbench views (including room_number) are installed
-      const [trg] = await conn.query(
-        `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TRIGGERS
-          WHERE TRIGGER_SCHEMA = ? AND TRIGGER_NAME = 'trg_oi_ai'`,
-        [DB_NAME]
-      );
+      // 3. Ensure up-to-date Workbench / API views exist (works on both MySQL 8 and triggerless clouds)
       const [viewCol] = await conn.query(
         `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
           WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'v_order_summary' AND COLUMN_NAME = 'room_number'`,
-        [DB_NAME]
+        [activeDb]
       );
       const [itemView] = await conn.query(
         `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.VIEWS
           WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'v_order_item_details'`,
-        [DB_NAME]
+        [activeDb]
       );
-      if (!trg[0]?.cnt || !viewCol[0]?.cnt || !itemView[0]?.cnt) {
-        await runSqlFile(conn, path.resolve(__dirname, '../../sql/02_triggers_views_procedures.sql'), {
+      if (!viewCol[0]?.cnt || !itemView[0]?.cnt) {
+        await runSqlFile(conn, path.resolve(__dirname, '../../sql/schema.sql'), {
           skipUseDatabase: true,
+          skipDropDatabase: true,
+          onlyViews: true,
         });
+      }
+
+      // 4. Install triggers & procedures on standard MySQL 8 for MySQL Workbench compatibility
+      if (supportsRoutines) {
+        const [trg] = await conn.query(
+          `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TRIGGERS
+            WHERE TRIGGER_SCHEMA = ? AND TRIGGER_NAME = 'trg_oi_ai'`,
+          [activeDb]
+        );
+        if (!trg[0]?.cnt) {
+          await runSqlFile(conn, path.resolve(__dirname, '../../sql/02_triggers_views_procedures.sql'), {
+            skipUseDatabase: true,
+            ignoreUnsupportedRoutines: true,
+          });
+        }
       }
 
       // 4. Non-destructively ensure authentic reference catalogues exist (INSERT IGNORE only)

@@ -46,7 +46,11 @@ function splitSqlWithDelimiters(sqlText) {
 /**
  * Executes every statement in a .sql file against an active mysql2 connection.
  */
-async function runSqlFile(connection, filePath, { skipUseDatabase = false, skipDropDatabase = false } = {}) {
+async function runSqlFile(
+  connection,
+  filePath,
+  { skipUseDatabase = false, skipDropDatabase = false, onlyViews = false, ignoreUnsupportedRoutines = false } = {}
+) {
   if (!fs.existsSync(filePath)) return 0;
   const sqlText = fs.readFileSync(filePath, 'utf8');
   const statements = splitSqlWithDelimiters(sqlText);
@@ -54,8 +58,17 @@ async function runSqlFile(connection, filePath, { skipUseDatabase = false, skipD
   for (const stmt of statements) {
     if (skipDropDatabase && /^\s*DROP\s+DATABASE\b/i.test(stmt)) continue;
     if (skipUseDatabase && /^\s*USE\s+/i.test(stmt)) continue;
-    await connection.query(stmt);
-    executed++;
+    if (onlyViews && !/^\s*CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\b/i.test(stmt)) continue;
+    try {
+      await connection.query(stmt);
+      executed++;
+    } catch (err) {
+      const isRoutineStmt = /^\s*(?:DROP|CREATE)\s+(?:TRIGGER|PROCEDURE|FUNCTION)\b/i.test(stmt);
+      if (ignoreUnsupportedRoutines && isRoutineStmt) {
+        continue;
+      }
+      throw err;
+    }
   }
   return executed;
 }

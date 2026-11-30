@@ -4,6 +4,7 @@ const { requireAuth } = require('../middleware/auth');
 const asyncHandler = require('../utils/asyncHandler');
 const HttpError = require('../utils/httpError');
 const { STATUSES, NEXT_STATUS, pageParams, requireFields, isDate } = require('../utils/helpers');
+const { transitionOrderStatus } = require('../utils/orderService');
 
 const ANY_STAFF = ['Admin', 'Operator', 'Delivery'];
 const OPS = ['Admin', 'Operator'];
@@ -56,17 +57,28 @@ router.get('/orders/:code', requireAuth(...ANY_STAFF), asyncHandler(async (req, 
 }));
 
 // PATCH /api/admin/orders/:code/status   body: { status, note? }
-// Uses the stored procedure; the trigger enforces the workflow and writes history + notification.
+// Runs inside an explicit transaction so status workflow, history, notifications & cycle refunds work on both MySQL 8 and triggerless clouds.
 router.patch('/orders/:code/status', requireAuth(...ANY_STAFF), asyncHandler(async (req, res) => {
   requireFields(req.body, ['status']);
   const { status, note } = req.body;
-  if (!STATUSES.includes(status)) throw new HttpError(400, 'Unknown status');
-  if (req.user.role === 'Delivery' && status !== 'Delivered') throw new HttpError(403, 'Delivery staff can only mark orders Delivered');
-  if (status === 'Reverted' && !note) throw new HttpError(400, 'A note (reason) is required when reverting an order');
-
-  await db.query('CALL sp_update_order_status(?, ?, ?, ?)',
-    [req.params.code, status, req.user.id, note ? String(note).slice(0, 255) : null]);
-  res.json({ order_code: req.params.code, status, next_statuses: NEXT_STATUS[status] });
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+    const result = await transitionOrderStatus(conn, {
+      orderCode: req.params.code,
+      nextStatus: status,
+      staffId: req.user.id,
+      staffRole: req.user.role,
+      note,
+    });
+    await conn.commit();
+    res.json(result);
+  } catch (err) {
+    await conn.rollback().catch(() => {});
+    throw err;
+  } finally {
+    conn.release();
+  }
 }));
 
 // ------------------------------------------------------------ DELIVERIES
@@ -195,7 +207,13 @@ router.get('/complaints', requireAuth(...OPS), asyncHandler(async (req, res) => 
        LEFT JOIN laundry_order o ON o.order_id = cp.order_id
        LEFT JOIN customer c ON c.customer_id = cp.customer_id
        LEFT JOIN residence r ON r.residence_id = cp.residence_id
-      ORDER BY FIELD(cp.status, 'Pending', 'In Review', 'Resolved', 'Closed'), cp.created_at DESC
+      ORDER BY CASE cp.status
+        WHEN 'Pending' THEN 1
+        WHEN 'In Review' THEN 2
+        WHEN 'Resolved' THEN 3
+        WHEN 'Closed' THEN 4
+        ELSE 5
+      END, cp.created_at DESC
       LIMIT ? OFFSET ?`,
     [limit, offset]
   );

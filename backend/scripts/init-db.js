@@ -21,10 +21,10 @@ for (const envPath of [
 
 const { resolveDbSettings } = require('../src/config/db');
 
-async function applyScript(connection, filePath) {
+async function applyScript(connection, filePath, opts = {}) {
   if (!fs.existsSync(filePath)) return;
   console.log(`Applying ${path.basename(filePath)}...`);
-  const count = await runSqlFile(connection, filePath);
+  const count = await runSqlFile(connection, filePath, opts);
   console.log(`${path.basename(filePath)} applied (${count} statements).`);
 }
 
@@ -45,7 +45,9 @@ async function initDB() {
     console.log('Connected to MySQL server.');
 
     await applyScript(connection, path.resolve(__dirname, '../sql/01_schema.sql'));
-    await applyScript(connection, path.resolve(__dirname, '../sql/02_triggers_views_procedures.sql'));
+    await applyScript(connection, path.resolve(__dirname, '../sql/02_triggers_views_procedures.sql'), {
+      ignoreUnsupportedRoutines: true,
+    });
     await applyScript(connection, path.resolve(__dirname, '../sql/03_seed.sql'));
 
     console.log('Database initialization complete (hydrawash_db).');

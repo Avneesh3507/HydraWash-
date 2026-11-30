@@ -11,6 +11,11 @@ const jwt = require('jsonwebtoken');
 const db = require('../config/db');
 const { sign } = require('../middleware/auth');
 const { isUniversityEmail, isPhone } = require('../utils/helpers');
+const {
+  buildOrderLines,
+  insertOrderItemsAndSyncTotals,
+  ensureInitialOrderHistory,
+} = require('../utils/orderService');
 
 const router = express.Router();
 
@@ -376,29 +381,8 @@ router.post('/book', async (req, res) => {
       }
     }
 
-    // Validate items against ITEM & SERVICE catalogues
-    const merged = new Map();
-    for (const raw of items) {
-      const itemId = Number(raw.item_id);
-      const serviceId = Number(raw.service_id);
-      const qty = Number(raw.quantity);
-      if (!Number.isInteger(itemId) || itemId < 1 || !Number.isInteger(serviceId) || serviceId < 1 || !Number.isInteger(qty) || qty < 1 || qty > 100) {
-        await conn.rollback();
-        return res.status(400).json({ error: 'Each line item requires a valid garment, care service, and quantity (1-100).' });
-      }
-      const key = `${itemId}-${serviceId}`;
-      merged.set(key, { item_id: itemId, service_id: serviceId, quantity: (merged.get(key)?.quantity || 0) + qty });
-    }
-    const lines = [...merged.values()];
-
-    const itemIds = [...new Set(lines.map((l) => l.item_id))];
-    const serviceIds = [...new Set(lines.map((l) => l.service_id))];
-    const [okItems] = await conn.query('SELECT item_id FROM item WHERE is_active = TRUE AND item_id IN (?)', [itemIds]);
-    const [okServices] = await conn.query('SELECT service_id FROM service WHERE is_active = TRUE AND service_id IN (?)', [serviceIds]);
-    if (okItems.length !== itemIds.length || okServices.length !== serviceIds.length) {
-      await conn.rollback();
-      return res.status(400).json({ error: 'Invalid garment item or care service selected.' });
-    }
+    // Validate lines and compute exact unit_price, subtotal, totalCount, and totalAmount
+    const { lines, totalCount, totalAmount } = await buildOrderLines(conn, items, { maxQty: 100 });
 
     let orderId = null;
     let orderCode = null;
@@ -426,9 +410,8 @@ router.post('/book', async (req, res) => {
       return res.status(500).json({ error: 'Could not allocate a unique order code.' });
     }
 
-    await conn.query('INSERT INTO order_item (order_id, item_id, service_id, quantity) VALUES ?', [
-      lines.map((l) => [orderId, l.item_id, l.service_id, l.quantity]),
-    ]);
+    await insertOrderItemsAndSyncTotals(conn, orderId, lines, totalCount, totalAmount);
+    await ensureInitialOrderHistory(conn, orderId, 'Created', 'Order created');
 
     if (sub) {
       await conn.query('UPDATE customer_subscription SET cycles_used = cycles_used + 1 WHERE subscription_id = ?', [
@@ -468,6 +451,9 @@ router.post('/book', async (req, res) => {
     });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
+    if (err.status) {
+      return res.status(err.status).json({ error: err.message });
+    }
     return res.status(503).json({ error: 'Database unavailable. Could not save drop-off order.', detail: err.message });
   } finally {
     if (conn) conn.release();
