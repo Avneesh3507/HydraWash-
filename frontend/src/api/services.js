@@ -5,33 +5,82 @@
 const BASE = import.meta.env.VITE_API_URL || '';
 const TOKEN_KEY = 'hydrawash_token';
 const ROLE_KEY = 'hydrawash_role';
+const STAFF_TOKEN_KEY = 'hydrawash_staff_token';
+const STAFF_INFO_KEY = 'hydrawash_staff';
 
-export function getAuthToken() {
-  return typeof localStorage !== 'undefined' ? localStorage.getItem(TOKEN_KEY) : null;
-}
-
-export function getAuthRole() {
-  if (typeof localStorage === 'undefined') return 'customer';
-  return localStorage.getItem(ROLE_KEY) || 'customer';
-}
-
-export function setAuthToken(token, role = 'customer') {
+function migrateLegacyStaffSession() {
   if (typeof localStorage === 'undefined') return;
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(ROLE_KEY, role);
-  } else {
+  if (localStorage.getItem(ROLE_KEY) === 'staff') {
+    const legacyToken = localStorage.getItem(TOKEN_KEY);
+    if (legacyToken && !localStorage.getItem(STAFF_TOKEN_KEY)) {
+      localStorage.setItem(STAFF_TOKEN_KEY, legacyToken);
+    }
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(ROLE_KEY);
   }
 }
 
+export function getAuthToken() {
+  if (typeof localStorage === 'undefined') return null;
+  migrateLegacyStaffSession();
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function getAuthRole() {
+  return getAuthToken() ? 'customer' : null;
+}
+
+export function setAuthToken(token) {
+  if (typeof localStorage === 'undefined') return;
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(ROLE_KEY, 'customer');
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+    if (localStorage.getItem(ROLE_KEY) === 'customer') {
+      localStorage.removeItem(ROLE_KEY);
+    }
+  }
+}
+
+export function getStaffAuthToken() {
+  if (typeof localStorage === 'undefined') return null;
+  migrateLegacyStaffSession();
+  return localStorage.getItem(STAFF_TOKEN_KEY);
+}
+
+export function getStaffSession() {
+  if (typeof localStorage === 'undefined') return null;
+  const token = getStaffAuthToken();
+  if (!token) return null;
+  try {
+    return JSON.parse(localStorage.getItem(STAFF_INFO_KEY) || 'null') || { name: 'Staff', role: 'Admin' };
+  } catch {
+    return { name: 'Staff', role: 'Admin' };
+  }
+}
+
+export function setStaffAuthToken(token, staffInfo = null) {
+  if (typeof localStorage === 'undefined') return;
+  if (token) {
+    localStorage.setItem(STAFF_TOKEN_KEY, token);
+    if (staffInfo) {
+      localStorage.setItem(STAFF_INFO_KEY, JSON.stringify(staffInfo));
+    }
+  } else {
+    localStorage.removeItem(STAFF_TOKEN_KEY);
+    localStorage.removeItem(STAFF_INFO_KEY);
+  }
+}
+
 async function apiRequest(path, { method = 'GET', body, auth = false, timeout = 8000 } = {}) {
   const headers = { 'Content-Type': 'application/json' };
-  const token = getAuthToken();
-  const currentRole = getAuthRole();
-  const shouldAttachAuth = auth === true ? Boolean(token) : auth === 'customer' ? Boolean(token && currentRole === 'customer') : false;
-  if (shouldAttachAuth) {
+  const token = auth === 'staff'
+    ? getStaffAuthToken()
+    : (auth === true || auth === 'customer')
+      ? getAuthToken()
+      : null;
+  if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
 
@@ -152,25 +201,25 @@ export function fetchAdminOrders({ status = '', q = '', page = 1, limit = 25 } =
   const params = new URLSearchParams({ page: String(page), limit: String(limit) });
   if (status) params.set('status', status);
   if (q) params.set('q', q);
-  return apiRequest(`/api/admin/orders?${params.toString()}`, { auth: true });
+  return apiRequest(`/api/admin/orders?${params.toString()}`, { auth: 'staff' });
 }
 
 export function fetchAdminOrderDetail(code) {
-  return apiRequest(`/api/admin/orders/${encodeURIComponent(code)}`, { auth: true });
+  return apiRequest(`/api/admin/orders/${encodeURIComponent(code)}`, { auth: 'staff' });
 }
 
 export function updateAdminOrderStatus(code, payload) {
   return apiRequest(`/api/admin/orders/${encodeURIComponent(code)}/status`, {
     method: 'PATCH',
     body: payload,
-    auth: true,
+    auth: 'staff',
   });
 }
 
 export function deleteAdminOrder(code) {
   return apiRequest(`/api/admin/orders/${encodeURIComponent(code)}`, {
     method: 'DELETE',
-    auth: true,
+    auth: 'staff',
   });
 }
 
@@ -178,24 +227,24 @@ export function scanAdminOrderQr(qrData) {
   return apiRequest('/api/admin/orders/scan-qr', {
     method: 'POST',
     body: { qr_data: qrData },
-    auth: true,
+    auth: 'staff',
   });
 }
 
 export function fetchAdminCustomers({ q = '', page = 1, limit = 50 } = {}) {
   const params = new URLSearchParams({ page: String(page), limit: String(limit) });
   if (q) params.set('q', q);
-  return apiRequest(`/api/admin/customers?${params.toString()}`, { auth: true });
+  return apiRequest(`/api/admin/customers?${params.toString()}`, { auth: 'staff' });
 }
 
 export function fetchAdminComplaints() {
-  return apiRequest('/api/admin/complaints', { auth: true });
+  return apiRequest('/api/admin/complaints', { auth: 'staff' });
 }
 
 export function updateAdminComplaintStatus(id, payload) {
   return apiRequest(`/api/admin/complaints/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: payload,
-    auth: true,
+    auth: 'staff',
   });
 }

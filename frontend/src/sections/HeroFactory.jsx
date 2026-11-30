@@ -38,11 +38,9 @@ import PushpinTearFooter from '../components/ui/pushpin-tear-footer'
 import { RandomLetterSwap } from '@/components/ui/random-letter-swap'
 import {
   getAuthToken,
-  getAuthRole,
   setAuthToken,
   registerStudent,
   loginStudent,
-  loginStaff,
   fetchMe,
   fetchMyHome,
   fetchMyOrders,
@@ -56,10 +54,6 @@ import {
   fetchMetaPlans,
   bookDropoff,
   fileComplaint,
-  fetchAdminOrders,
-  updateAdminOrderStatus,
-  fetchAdminComplaints,
-  updateAdminComplaintStatus,
 } from '../api/services'
 
 const PERSONAL_EMAIL_DOMAINS = new Set([
@@ -84,14 +78,6 @@ const DELIVERY_OPTIONS = [
   'Campus Smart Locker',
   'Hostel Room Drop',
 ]
-const STAFF_NEXT_STATUS = {
-  Created: ['Pending', 'Reverted'],
-  Pending: ['Accepted', 'Reverted'],
-  Accepted: ['Ready', 'Reverted'],
-  Ready: ['Delivered'],
-  Delivered: [],
-  Reverted: [],
-}
 
 const DEFAULT_PLANS = [
   { plan_id: 'Student — 30 cycles per year', plan_name: 'Student — 30 cycles per year' },
@@ -176,13 +162,11 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
     }
   }
 
-  // Live multi-user session state (customer or staff)
+  // Live customer session state (User Panel is strictly for customers)
   const [profileData, setProfileData] = useState(null)
   const [homeData, setHomeData] = useState(null)
-  const [staffSession, setStaffSession] = useState(null) // { name, role, email }
   const [profileLoading, setProfileLoading] = useState(false)
   const [accountTab, setAccountTab] = useState('orders') // 'orders' | 'inbox' | 'settings'
-  const [loginMode, setLoginMode] = useState('customer') // 'customer' | 'staff'
   const [loginForm, setLoginForm] = useState({ email: '', password: '' })
   const [loginSubmitting, setLoginSubmitting] = useState(false)
   const [loginError, setLoginError] = useState(null)
@@ -198,13 +182,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
   const [profileSaveMsg, setProfileSaveMsg] = useState(null)
   const [profileSaveErr, setProfileSaveErr] = useState(null)
   const [profileSaving, setProfileSaving] = useState(false)
-
-  // Staff counter desk live data
-  const [staffTab, setStaffTab] = useState('queue') // 'queue' | 'complaints'
-  const [staffOrders, setStaffOrders] = useState([])
-  const [staffOrderFilter, setStaffOrderFilter] = useState({ status: '', q: '' })
-  const [staffComplaints, setStaffComplaints] = useState([])
-  const [staffActionError, setStaffActionError] = useState(null)
 
   // Catalogue state loaded from backend /api/meta/*
   const [itemsCatalog, setItemsCatalog] = useState([])
@@ -246,63 +223,17 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
     }
   }, [])
 
-  const loadStaffPortalData = useCallback(async (filters = { status: '', q: '' }) => {
-    setStaffActionError(null)
-    try {
-      const [ordersData, compData] = await Promise.all([
-        fetchAdminOrders(filters),
-        fetchAdminComplaints().catch(() => []),
-      ])
-      setStaffOrders(Array.isArray(ordersData?.orders) ? ordersData.orders : [])
-      setStaffComplaints(Array.isArray(compData) ? compData : [])
-    } catch (err) {
-      if (err.status === 401 || err.status === 403) {
-        setAuthToken(null)
-        setStaffSession(null)
-        if (typeof localStorage !== 'undefined') localStorage.removeItem('hydrawash_staff')
-      } else {
-        setStaffActionError(err.message || 'Could not load counter queue.')
-      }
-    }
-  }, [])
-
   const loadSession = useCallback(async () => {
     const token = getAuthToken()
-    const role = getAuthRole()
     if (!token) {
       setProfileData(null)
       setHomeData(null)
-      setStaffSession(null)
       setMyOrders([])
       setMyNotifications([])
       setMyComplaints([])
-      setStaffOrders([])
-      setStaffComplaints([])
       return
     }
 
-    if (role === 'staff') {
-      setProfileData(null)
-      setHomeData(null)
-      let savedStaff = null
-      try {
-        savedStaff = typeof localStorage !== 'undefined'
-          ? JSON.parse(localStorage.getItem('hydrawash_staff') || 'null')
-          : null
-      } catch {
-        savedStaff = null
-      }
-      setStaffSession(savedStaff || { name: 'Counter Staff', role: 'Staff' })
-      setProfileLoading(true)
-      try {
-        await loadStaffPortalData(staffOrderFilter)
-      } finally {
-        setProfileLoading(false)
-      }
-      return
-    }
-
-    setStaffSession(null)
     setProfileLoading(true)
     try {
       const [me, home] = await Promise.all([fetchMe(), fetchMyHome()])
@@ -319,7 +250,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
       setComplaintForm((prev) => ({ ...prev, bagId: me?.bag_id || '' }))
       await loadCustomerPortalData(orderFilter)
     } catch (err) {
-      if (err.status === 401) {
+      if (err.status === 401 || err.status === 403) {
         setAuthToken(null)
       }
       setProfileData(null)
@@ -328,7 +259,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
       setProfileLoading(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadCustomerPortalData, loadStaffPortalData])
+  }, [loadCustomerPortalData])
 
   useEffect(() => {
     loadSession()
@@ -352,7 +283,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
       .catch(() => {})
 
     const onStorageSync = (e) => {
-      if (e.key === 'hydrawash_token' || e.key === 'hydrawash_role' || e.key === null) {
+      if (e.key === 'hydrawash_token' || e.key === null) {
         loadSession()
       }
     }
@@ -458,35 +389,14 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
     setLoginError(null)
     setLoginSubmitting(true)
     try {
-      if (loginMode === 'staff') {
-        const data = await loginStaff({
-          email: loginForm.email.trim(),
-          password: loginForm.password,
-        })
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('hydrawash_staff', JSON.stringify({
-            name: data.name,
-            role: data.role,
-            email: loginForm.email.trim(),
-          }))
-        }
-        setAuthToken(data.token, 'staff')
-        resetAllUserForms()
-        setLoginForm({ email: '', password: '' })
-        await loadSession()
-      } else {
-        const data = await loginStudent({
-          email: loginForm.email.trim(),
-          password: loginForm.password,
-        })
-        if (typeof localStorage !== 'undefined') {
-          localStorage.removeItem('hydrawash_staff')
-        }
-        setAuthToken(data.token, 'customer')
-        resetAllUserForms()
-        setLoginForm({ email: '', password: '' })
-        await loadSession()
-      }
+      const data = await loginStudent({
+        email: loginForm.email.trim(),
+        password: loginForm.password,
+      })
+      setAuthToken(data.token)
+      resetAllUserForms()
+      setLoginForm({ email: '', password: '' })
+      await loadSession()
     } catch (err) {
       setLoginError(err.message || 'Invalid email or password.')
     } finally {
@@ -496,15 +406,11 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
 
   function handleLogout() {
     setAuthToken(null)
-    if (typeof localStorage !== 'undefined') localStorage.removeItem('hydrawash_staff')
     setProfileData(null)
     setHomeData(null)
-    setStaffSession(null)
     setMyOrders([])
     setMyNotifications([])
     setMyComplaints([])
-    setStaffOrders([])
-    setStaffComplaints([])
     resetAllUserForms()
     setLoginForm({ email: '', password: '' })
     setLoginError(null)
@@ -702,8 +608,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
       })
 
       if (data.token) {
-        if (typeof localStorage !== 'undefined') localStorage.removeItem('hydrawash_staff')
-        setAuthToken(data.token, 'customer')
+        setAuthToken(data.token)
       }
 
       resetAllUserForms()
@@ -794,32 +699,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
     }
   }
 
-  async function handleStaffOrderAdvance(orderCode, nextStatus) {
-    setStaffActionError(null)
-    let note
-    if (nextStatus === 'Reverted') {
-      note = window.prompt(`Reason for reverting Order #${orderCode}:`)
-      if (!note || !note.trim()) return
-    }
-    try {
-      await updateAdminOrderStatus(orderCode, { status: nextStatus, note: note?.trim() })
-      await loadStaffPortalData(staffOrderFilter)
-      onRefreshStats?.()
-    } catch (err) {
-      setStaffActionError(err.message || 'Failed to update order status.')
-    }
-  }
-
-  async function handleStaffComplaintStatus(complaintId, status) {
-    setStaffActionError(null)
-    try {
-      await updateAdminComplaintStatus(complaintId, { status })
-      await loadStaffPortalData(staffOrderFilter)
-    } catch (err) {
-      setStaffActionError(err.message || 'Failed to update complaint status.')
-    }
-  }
-
   function closeModal() {
     setActiveModal(null)
     setTrackOrderCode('')
@@ -832,7 +711,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
     setLoginError(null)
     setProfileSaveMsg(null)
     setProfileSaveErr(null)
-    setStaffActionError(null)
   }
 
   const activeBatches = stats?.active_batches || []
@@ -843,12 +721,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
     return (
       <AdminWorkspace
         stats={stats}
-        staffSession={staffSession}
-        onStaffLoginSuccess={async (staffInfo) => {
-          setStaffSession(staffInfo)
-          await loadSession()
-        }}
-        onLogout={handleLogout}
         onSwitchToUser={() => switchInterfaceMode('user')}
         onRefreshStats={onRefreshStats}
       />
@@ -925,9 +797,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                 id: 'profile',
                 label: profileData
                   ? profileData.name.split(' ')[0]
-                  : staffSession
-                    ? 'Staff Desk'
-                    : 'Sign In',
+                  : 'Sign In',
               },
             ].map((item) => (
               <button
@@ -950,7 +820,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
           </nav>
 
           <div className="hidden md:flex items-center gap-2.5">
-            {profileData || staffSession ? (
+            {profileData ? (
               <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
                 <button
                   type="button"
@@ -1029,7 +899,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                   className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-xl text-[#DCD2C4] hover:text-[#FF7A1A] hover:bg-[#F4F1EA]/10 transition-colors cursor-pointer"
                 >
                   <User className="w-4 h-4 text-[#FF7A1A]" />
-                  <span>{profileData ? profileData.name : staffSession ? `Staff · ${staffSession.name}` : 'Sign In'}</span>
+                  <span>{profileData ? profileData.name : 'Sign In'}</span>
                 </button>
                 <button
                   type="button"
@@ -1048,7 +918,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                 >
                   Register
                 </button>
-                {(profileData || staffSession) && (
+                {profileData && (
                   <button
                     type="button"
                     onClick={() => { setMenuOpen(false); handleLogout() }}
@@ -1691,7 +1561,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                   </motion.div>
                 )}
 
-                {/* ── PROFILE / ACCOUNT / STAFF DESK / SIGN-IN MODAL ────────── */}
+                {/* ── PROFILE / ACCOUNT / SIGN-IN MODAL ─────────────────────── */}
                 {activeModal === 'profile' && (
                   <motion.div
                     key="modal-profile"
@@ -1700,7 +1570,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                     exit={{ opacity: 0, scale: 0.94, y: 20 }}
                     transition={{ type: 'spring', damping: 26, stiffness: 320 }}
                     onClick={(e) => e.stopPropagation()}
-                    className={`pointer-events-auto relative z-10 w-full ${staffSession ? 'max-w-2xl' : 'max-w-lg'} max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto`}
+                    className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="profile-modal-title"
@@ -1716,182 +1586,13 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
 
                     <div className="mb-5 pr-8">
                       <h2 id="profile-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
-                        {staffSession ? 'Staff Counter Desk' : profileData ? 'My Account' : 'Sign In'}
+                        {profileData ? 'My Account' : 'Sign In'}
                       </h2>
                     </div>
 
                     {profileLoading ? (
                       <div className="py-10 flex justify-center">
                         <div className="w-6 h-6 border-2 border-[#FF7A1A] border-t-transparent rounded-full animate-spin" />
-                      </div>
-                    ) : staffSession ? (
-                      <div>
-                        <div className="p-4 rounded-2xl bg-black/60 border border-[#F4F1EA]/10 mb-4 flex items-center justify-between gap-4">
-                          <div className="flex items-center gap-3">
-                            <div className="w-11 h-11 rounded-xl bg-[#FF7A1A]/20 border border-[#FF7A1A]/40 flex items-center justify-center text-base font-display font-bold text-[#FF7A1A]">
-                              {getInitials(staffSession.name)}
-                            </div>
-                            <div>
-                              <h3 className="text-sm font-display font-bold text-[#F4F1EA]">{staffSession.name}</h3>
-                              <p className="text-[11px] font-mono text-[#FF7A1A]">{staffSession.role} Account</p>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              data-ui-toggle="true"
-                              onClick={() => switchInterfaceMode('admin')}
-                              className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-full bg-[#FF7A1A] text-black text-xs font-display font-bold hover:bg-[#ff8c38] transition cursor-pointer"
-                            >
-                              <ArrowLeftRight className="w-3.5 h-3.5" />
-                              <span>Full Admin Console</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleLogout}
-                              className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-full border border-red-500/30 text-red-400 text-xs hover:bg-red-500/10 transition cursor-pointer"
-                            >
-                              <LogOut className="w-3.5 h-3.5" />
-                              <span>Sign Out</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="flex gap-2 mb-4 border-b border-[#F4F1EA]/10 pb-3">
-                          {[
-                            { id: 'queue', label: `Order Queue (${staffOrders.length})` },
-                            { id: 'complaints', label: `Complaints (${staffComplaints.length})` },
-                          ].map((t) => (
-                            <button
-                              key={t.id}
-                              type="button"
-                              onClick={() => setStaffTab(t.id)}
-                              className={`px-3.5 py-1.5 rounded-full text-xs font-mono transition cursor-pointer ${
-                                staffTab === t.id
-                                  ? 'bg-[#FF7A1A] text-black font-bold'
-                                  : 'bg-[#141416] text-[#DCD2C4]/70 hover:text-[#F4F1EA]'
-                              }`}
-                            >
-                              {t.label}
-                            </button>
-                          ))}
-                        </div>
-
-                        {staffActionError && (
-                          <div className="mb-3 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">
-                            <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                            <span>{staffActionError}</span>
-                          </div>
-                        )}
-
-                        {staffTab === 'queue' ? (
-                          <div className="space-y-3">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                              <input
-                                type="text"
-                                placeholder="Search order code, Bag ID, or name..."
-                                value={staffOrderFilter.q}
-                                onChange={(e) => {
-                                  const next = { ...staffOrderFilter, q: e.target.value }
-                                  setStaffOrderFilter(next)
-                                  loadStaffPortalData(next)
-                                }}
-                                className="px-3 py-2 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A]"
-                              />
-                              <select
-                                value={staffOrderFilter.status}
-                                onChange={(e) => {
-                                  const next = { ...staffOrderFilter, status: e.target.value }
-                                  setStaffOrderFilter(next)
-                                  loadStaffPortalData(next)
-                                }}
-                                className="px-3 py-2 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs focus:outline-none focus:border-[#FF7A1A] cursor-pointer"
-                              >
-                                <option value="">All statuses</option>
-                                {['Created', 'Pending', 'Accepted', 'Ready', 'Delivered', 'Reverted'].map((st) => (
-                                  <option key={st} value={st}>{st}</option>
-                                ))}
-                              </select>
-                            </div>
-
-                            {staffOrders.length > 0 ? (
-                              <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-                                {staffOrders.map((ord) => {
-                                  const nextOptions = STAFF_NEXT_STATUS[ord.status] || []
-                                  const visibleOptions = staffSession.role === 'Delivery'
-                                    ? nextOptions.filter((s) => s === 'Delivered')
-                                    : nextOptions
-                                  return (
-                                    <div key={ord.order_code} className="p-3 rounded-xl bg-[#141416] border border-[#F4F1EA]/10 text-xs space-y-2">
-                                      <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <div>
-                                          <span className="font-mono font-bold text-[#FF7A1A]">#{ord.order_code}</span>
-                                          <span className="mx-1.5 text-[#A89F91]">·</span>
-                                          <span className="font-semibold text-[#F4F1EA]">{ord.customer}</span>
-                                          <span className="ml-2 font-mono text-[10px] text-[#22C55E]">{ord.bag_id}</span>
-                                        </div>
-                                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FF7A1A]/15 text-[#FF7A1A]">
-                                          {ord.status}
-                                        </span>
-                                      </div>
-                                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#A89F91]">
-                                        <span>{ord.residence_name} · {ord.total_count} pcs</span>
-                                        <div className="flex flex-wrap gap-1.5">
-                                          {visibleOptions.map((nxt) => (
-                                            <button
-                                              key={nxt}
-                                              type="button"
-                                              onClick={() => handleStaffOrderAdvance(ord.order_code, nxt)}
-                                              className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-bold transition cursor-pointer ${
-                                                nxt === 'Reverted'
-                                                  ? 'border border-red-500/40 text-red-400 hover:bg-red-500/10'
-                                                  : 'bg-[#F4F1EA] text-black hover:bg-[#FF7A1A]'
-                                              }`}
-                                            >
-                                              Mark {nxt}
-                                            </button>
-                                          ))}
-                                        </div>
-                                      </div>
-                                    </div>
-                                  )
-                                })}
-                              </div>
-                            ) : (
-                              <div className="p-4 rounded-xl bg-[#141416] text-xs text-[#A89F91] font-mono text-center">
-                                No matching orders in queue.
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-                            {staffComplaints.length > 0 ? staffComplaints.map((cp) => (
-                              <div key={cp.complaint_id} className="p-3 rounded-xl bg-[#141416] border border-[#F4F1EA]/10 text-xs space-y-1.5">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="font-mono font-bold text-[#FF7A1A]">{cp.ticket_code}</span>
-                                  <select
-                                    value={cp.status}
-                                    onChange={(e) => handleStaffComplaintStatus(cp.complaint_id, e.target.value)}
-                                    className="px-2 py-1 rounded-lg bg-black border border-[#F4F1EA]/15 text-[10px] font-mono text-[#F4F1EA] cursor-pointer"
-                                  >
-                                    {['Pending', 'In Review', 'Resolved', 'Closed'].map((st) => (
-                                      <option key={st} value={st}>{st}</option>
-                                    ))}
-                                  </select>
-                                </div>
-                                <p className="font-semibold text-[#F4F1EA]">{cp.issue_type}</p>
-                                <p className="text-[#DCD2C4]/75 text-[11px]">{cp.description}</p>
-                                <p className="text-[10px] font-mono text-[#A89F91]">
-                                  {cp.customer_name || 'Guest'} {cp.bag_id ? `(${cp.bag_id})` : ''} {cp.residence_name ? `· ${cp.residence_name}` : ''} {cp.order_code ? `· Order #${cp.order_code}` : ''}
-                                </p>
-                              </div>
-                            )) : (
-                              <div className="p-4 rounded-xl bg-[#141416] text-xs text-[#A89F91] font-mono text-center">
-                                No complaints filed.
-                              </div>
-                            )}
-                          </div>
-                        )}
                       </div>
                     ) : profileData ? (
                       <>
@@ -2272,29 +1973,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                       </>
                     ) : (
                       <div>
-                        <div className="flex gap-2 mb-4 p-1 rounded-full bg-black/60 border border-[#F4F1EA]/10">
-                          {[
-                            { id: 'customer', label: 'Customer' },
-                            { id: 'staff', label: 'Staff Counter' },
-                          ].map((m) => (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => {
-                                setLoginMode(m.id)
-                                setLoginError(null)
-                              }}
-                              className={`flex-1 py-1.5 rounded-full text-xs font-mono transition cursor-pointer ${
-                                loginMode === m.id
-                                  ? 'bg-[#FF7A1A] text-black font-bold'
-                                  : 'text-[#DCD2C4]/70 hover:text-[#F4F1EA]'
-                              }`}
-                            >
-                              {m.label}
-                            </button>
-                          ))}
-                        </div>
-
                         {loginError && (
                           <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">
                             <AlertCircle className="w-4 h-4 flex-shrink-0" />
@@ -2305,12 +1983,12 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                         <form onSubmit={handleLoginSubmit} className="space-y-3.5">
                           <div>
                             <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                              {loginMode === 'staff' ? 'Staff Email *' : 'University Email *'}
+                              University Email *
                             </label>
                             <input
                               type="email"
                               required
-                              placeholder={loginMode === 'staff' ? 'Enter staff email' : 'Enter university email'}
+                              placeholder="Enter university email"
                               value={loginForm.email}
                               onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
                               className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
@@ -2350,17 +2028,15 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                           </button>
                         </form>
 
-                        {loginMode === 'customer' && (
-                          <div className="mt-4 pt-4 border-t border-[#F4F1EA]/10 text-center">
-                            <button
-                              type="button"
-                              onClick={() => setActiveModal('register')}
-                              className="text-xs text-[#DCD2C4]/70 hover:text-[#FF7A1A] underline underline-offset-4 cursor-pointer"
-                            >
-                              New user? Register with university email
-                            </button>
-                          </div>
-                        )}
+                        <div className="mt-4 pt-4 border-t border-[#F4F1EA]/10 text-center">
+                          <button
+                            type="button"
+                            onClick={() => setActiveModal('register')}
+                            className="text-xs text-[#DCD2C4]/70 hover:text-[#FF7A1A] underline underline-offset-4 cursor-pointer"
+                          >
+                            New user? Register with university email
+                          </button>
+                        </div>
                       </div>
                     )}
                   </motion.div>

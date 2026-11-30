@@ -20,7 +20,8 @@ import {
 import QrScannerPanel from '../components/QrScannerPanel';
 import {
   loginStaff,
-  setAuthToken,
+  getStaffSession,
+  setStaffAuthToken,
   fetchAdminOrders,
   fetchAdminOrderDetail,
   updateAdminOrderStatus,
@@ -50,12 +51,10 @@ const EDIT_STATUS_RANK = {
 
 export default function AdminWorkspace({
   stats,
-  staffSession,
-  onStaffLoginSuccess,
-  onLogout,
   onSwitchToUser,
   onRefreshStats,
 }) {
+  const [staffSession, setStaffSession] = useState(() => getStaffSession());
   const [adminTab, setAdminTab] = useState('orders'); // 'orders' | 'people' | 'complaints'
   const [orders, setOrders] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -88,6 +87,25 @@ export default function AdminWorkspace({
   const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [loginError, setLoginError] = useState(null);
 
+  const handleStaffLogout = useCallback(() => {
+    setStaffAuthToken(null);
+    setStaffSession(null);
+    setOrders([]);
+    setCustomers([]);
+    setComplaints([]);
+    setSelectedOrderCode(null);
+    setSelectedOrderDetail(null);
+    setEditingOrderCode(null);
+    setConfirmDeleteCode(null);
+    setScannerOpen(false);
+    setScanResult(null);
+    setScanError(null);
+    setActionError(null);
+    setActionSuccess(null);
+    setLoginForm({ email: '', password: '' });
+    setLoginError(null);
+  }, []);
+
   const loadAllAdminData = useCallback(async (filters = orderFilter, qPeople = peopleSearch) => {
     if (!staffSession) return;
     setLoading(true);
@@ -103,14 +121,14 @@ export default function AdminWorkspace({
       setComplaints(Array.isArray(compRes) ? compRes : []);
     } catch (err) {
       if (err.status === 401 || err.status === 403) {
-        onLogout?.();
+        handleStaffLogout();
       } else {
         setActionError(err.message || 'Could not load admin workspace data.');
       }
     } finally {
       setLoading(false);
     }
-  }, [staffSession, orderFilter, peopleSearch, onLogout]);
+  }, [staffSession, orderFilter, peopleSearch, handleStaffLogout]);
 
   useEffect(() => {
     if (staffSession) {
@@ -118,6 +136,16 @@ export default function AdminWorkspace({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [staffSession]);
+
+  useEffect(() => {
+    const onStorageSync = (e) => {
+      if (e.key === 'hydrawash_staff_token' || e.key === 'hydrawash_staff' || e.key === null) {
+        setStaffSession(getStaffSession());
+      }
+    };
+    window.addEventListener('storage', onStorageSync);
+    return () => window.removeEventListener('storage', onStorageSync);
+  }, []);
 
   const handleSelectOrder = async (orderCode) => {
     setSelectedOrderCode(orderCode);
@@ -222,13 +250,10 @@ export default function AdminWorkspace({
     setLoginSubmitting(true);
     try {
       const data = await loginStaff({ email, password });
-      setAuthToken(data.token, 'staff');
       const staffInfo = { name: data.name, role: data.role, email };
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('hydrawash_staff', JSON.stringify(staffInfo));
-      }
+      setStaffAuthToken(data.token, staffInfo);
       setLoginForm({ email: '', password: '' });
-      await onStaffLoginSuccess?.(staffInfo);
+      setStaffSession(staffInfo);
     } catch (err) {
       setLoginError(err.message || 'Invalid staff email or password.');
     } finally {
@@ -294,7 +319,7 @@ export default function AdminWorkspace({
             {staffSession && (
               <button
                 type="button"
-                onClick={onLogout}
+                onClick={handleStaffLogout}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-red-500/35 text-red-400 text-xs font-mono hover:bg-red-500/10 transition cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -317,7 +342,7 @@ export default function AdminWorkspace({
                 Sign in to Admin Console
               </h1>
               <p className="text-xs text-[#A89F91] mt-1">
-                Authenticate with your HydraWash staff credentials (`staff` table) to manage live orders, registered accounts, and QR delivery verification.
+                Authenticate with your HydraWash staff credentials to manage live orders, registered accounts, and QR delivery verification.
               </p>
             </div>
 
