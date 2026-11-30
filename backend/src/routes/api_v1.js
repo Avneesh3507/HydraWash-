@@ -306,6 +306,11 @@ router.post('/register', async (req, res) => {
     if (err.code === 'ER_DUP_ENTRY') {
       return res.status(409).json({ error: 'This university email or bag ID is already registered.' });
     }
+    if (!db.isDbConfigured()) {
+      return res.status(503).json({
+        error: 'Cloud MySQL database is not configured on this deployment. Add DB_HOST / DATABASE_URL in Vercel Environment Variables or run locally with npm start.',
+      });
+    }
     return res.status(503).json({ error: 'Database unavailable. Could not register account.', detail: err.message });
   } finally {
     if (conn) conn.release();

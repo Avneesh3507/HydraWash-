@@ -19,6 +19,8 @@ for (const envPath of [
   }
 }
 
+const { resolveDbSettings } = require('../src/config/db');
+
 async function applyScript(connection, filePath) {
   if (!fs.existsSync(filePath)) return;
   console.log(`Applying ${path.basename(filePath)}...`);
@@ -27,15 +29,17 @@ async function applyScript(connection, filePath) {
 }
 
 async function initDB() {
-  const host = process.env.DB_HOST || '127.0.0.1';
-  console.log('Connecting to MySQL server at', host);
+  const cfg = resolveDbSettings();
+  console.log('Connecting to MySQL server at', cfg.host);
   let connection;
   try {
     connection = await mysql.createConnection({
-      host,
-      port: Number(process.env.DB_PORT) || 3306,
-      user: process.env.DB_USER || 'root',
-      password: process.env.DB_PASSWORD || '',
+      host: cfg.host,
+      port: cfg.port,
+      user: cfg.user,
+      password: cfg.password,
+      ssl: cfg.ssl,
+      charset: 'utf8mb4',
       multipleStatements: true,
     });
     console.log('Connected to MySQL server.');

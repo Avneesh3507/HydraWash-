@@ -35,16 +35,29 @@ async function apiRequest(path, { method = 'GET', body, auth = false, timeout = 
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${BASE}${path}`, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(timeout),
-  });
+  let res;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeout),
+    });
+  } catch (networkErr) {
+    const msg = networkErr?.name === 'TimeoutError'
+      ? 'Server request timed out. Make sure MySQL and the HydraWash backend server are running.'
+      : 'Cannot reach the HydraWash backend API. Start the backend server with "npm start" or "npm run dev".';
+    const err = new Error(msg);
+    err.status = 0;
+    throw err;
+  }
 
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    const err = new Error(data?.error || `Request failed (${res.status})`);
+    const fallbackMsg = res.status === 500 && !data
+      ? 'Cannot reach the HydraWash backend API on port 3000. Start it with "npm start" or "npm run dev".'
+      : `Request failed (${res.status})`;
+    const err = new Error(data?.error || fallbackMsg);
     err.status = res.status;
     err.data = data;
     throw err;

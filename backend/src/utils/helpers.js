@@ -38,9 +38,13 @@ const isUniversityEmail = (s) => {
   if (!isEmail(String(s || '').trim())) return false;
   const domain = String(s).trim().toLowerCase().split('@')[1];
   if (PERSONAL_EMAIL_DOMAINS.has(domain)) return false;
-  return /(\.edu(\.[a-z]{2,})?$|\.ac\.[a-z]{2,}$|university|college|campus|institute|hostel)/i.test(domain);
+  return /(\.edu(\.[a-z]{2,})?$|\.ac\.[a-z]{2,}$|\.ernet\.[a-z]{2,}$|univ|college|campus|institute|hostel)/i.test(domain);
 };
-const isPhone = (s) => /^[0-9+\-\s]{7,15}$/.test(s);
+const isPhone = (s) => {
+  const trimmed = String(s || '').trim();
+  const digits = trimmed.replace(/\D/g, '');
+  return /^[0-9+\-().\s]{7,25}$/.test(trimmed) && digits.length >= 7 && digits.length <= 15;
+};
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
 
 module.exports = { STATUSES, NEXT_STATUS, pageParams, requireFields, isEmail, isUniversityEmail, isPhone, isDate };

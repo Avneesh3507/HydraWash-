@@ -130,7 +130,13 @@ function isUniversityEmail(email) {
   if (!match) return false
   const domain = match[1]
   if (PERSONAL_EMAIL_DOMAINS.has(domain)) return false
-  return /(\.edu(\.[a-z]{2,})?$|\.ac\.[a-z]{2,}$|university|college|campus|institute|hostel)/i.test(domain)
+  return /(\.edu(\.[a-z]{2,})?$|\.ac\.[a-z]{2,}$|\.ernet\.[a-z]{2,}$|univ|college|campus|institute|hostel)/i.test(domain)
+}
+
+function isPhoneNumber(phone) {
+  const trimmed = String(phone || '').trim()
+  const digits = trimmed.replace(/\D/g, '')
+  return /^[0-9+\-().\s]{7,25}$/.test(trimmed) && digits.length >= 7 && digits.length <= 15
 }
 
 function getInitials(name) {
@@ -644,6 +650,10 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
     }
     if (!isUniversityEmail(candidateEmail)) {
       setRegisterError('Use an official university email (e.g. .edu or .ac.in).')
+      return
+    }
+    if (!isPhoneNumber(candidatePhone)) {
+      setRegisterError('Please enter a valid 7–15 digit phone number.')
       return
     }
     if (candidatePassword.length < 8) {

@@ -14,21 +14,63 @@ for (const envPath of [
   }
 }
 
-const rawDbName = process.env.DB_NAME || 'hydrawash_db';
-const DB_NAME = /^[a-zA-Z0-9_]+$/.test(rawDbName) ? rawDbName : 'hydrawash_db';
+function resolveDbSettings() {
+  const connUri = process.env.DATABASE_URL || process.env.MYSQL_URL || process.env.MYSQL_PUBLIC_URL || '';
+  if (connUri) {
+    try {
+      const u = new URL(connUri);
+      const rawName = u.pathname.replace(/^\/+/, '') || process.env.DB_NAME || 'hydrawash_db';
+      const dbName = /^[a-zA-Z0-9_]+$/.test(rawName) ? rawName : 'hydrawash_db';
+      const sslParam = u.searchParams.get('ssl') || u.searchParams.get('sslmode') || process.env.DB_SSL;
+      return {
+        configured: true,
+        host: u.hostname,
+        port: Number(u.port) || 3306,
+        user: decodeURIComponent(u.username || 'root'),
+        password: decodeURIComponent(u.password || ''),
+        database: dbName,
+        ssl: sslParam && sslParam !== 'false' && sslParam !== 'disable' ? { rejectUnauthorized: false } : undefined,
+      };
+    } catch {
+      // fall through to individual env vars
+    }
+  }
+
+  const rawDbName = process.env.DB_NAME || 'hydrawash_db';
+  const dbName = /^[a-zA-Z0-9_]+$/.test(rawDbName) ? rawDbName : 'hydrawash_db';
+  const sslFlag = String(process.env.DB_SSL || process.env.MYSQL_SSL || '').toLowerCase() === 'true';
+  return {
+    configured: Boolean(process.env.DB_HOST || !process.env.VERCEL),
+    host: process.env.DB_HOST || '127.0.0.1',
+    port: Number(process.env.DB_PORT) || 3306,
+    user: process.env.DB_USER || 'root',
+    password: process.env.DB_PASSWORD || '',
+    database: dbName,
+    ssl: sslFlag ? { rejectUnauthorized: false } : undefined,
+  };
+}
+
+const DB_CFG = resolveDbSettings();
+const DB_NAME = DB_CFG.database;
 
 const pool = mysql.createPool({
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: Number(process.env.DB_PORT) || 3306,
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
+  host: DB_CFG.host,
+  port: DB_CFG.port,
+  user: DB_CFG.user,
+  password: DB_CFG.password,
   database: DB_NAME,
+  ssl: DB_CFG.ssl,
+  charset: 'utf8mb4',
   waitForConnections: true,
   connectionLimit: 10,
   multipleStatements: false,   // blocks stacked-query SQL injection
   dateStrings: true,           // DATE/DATETIME come back as plain strings
   decimalNumbers: true         // DECIMAL comes back as numbers, not strings
 });
+
+function isDbConfigured() {
+  return DB_CFG.configured;
+}
 
 const HINTS = {
   ECONNREFUSED: 'MySQL is not running or host/port in .env is wrong. Start the MySQL service and check DB_HOST / DB_PORT.',
@@ -45,15 +87,18 @@ let synced = false;
  * authentic reference catalogues exist and stay up to date without wiping real user data.
  */
 async function ensureDatabaseSynced() {
+  if (!isDbConfigured()) return false;
   if (synced) return true;
   if (syncPromise) return syncPromise;
 
   syncPromise = (async () => {
     const conn = await mysql.createConnection({
-      host: process.env.DB_HOST || '127.0.0.1',
-      port: Number(process.env.DB_PORT) || 3306,
-      user: process.env.DB_USER || 'root',
-      password: process.env.DB_PASSWORD || '',
+      host: DB_CFG.host,
+      port: DB_CFG.port,
+      user: DB_CFG.user,
+      password: DB_CFG.password,
+      ssl: DB_CFG.ssl,
+      charset: 'utf8mb4',
       connectTimeout: 4000,
       multipleStatements: true,
     });
@@ -145,3 +190,5 @@ async function verifyConnection() {
 module.exports = pool;
 module.exports.verifyConnection = verifyConnection;
 module.exports.ensureDatabaseSynced = ensureDatabaseSynced;
+module.exports.isDbConfigured = isDbConfigured;
+module.exports.resolveDbSettings = resolveDbSettings;
