@@ -27,9 +27,13 @@ import {
   Plus,
   Trash2,
   Bell,
+  QrCode,
+  ArrowLeftRight,
 } from 'lucide-react'
 import AgenticFactory3D from '../components/ui/agentic-factory-3d'
 import TrackingWidget from '../components/TrackingWidget'
+import QrCodeCard from '../components/QrCodeCard'
+import AdminWorkspace from './AdminWorkspace'
 import PushpinTearFooter from '../components/ui/pushpin-tear-footer'
 import { RandomLetterSwap } from '@/components/ui/random-letter-swap'
 import {
@@ -42,6 +46,7 @@ import {
   fetchMe,
   fetchMyHome,
   fetchMyOrders,
+  fetchMyOrderDetail,
   fetchMyNotifications,
   markAllNotificationsRead,
   fetchMyComplaints,
@@ -149,11 +154,27 @@ function getInitials(name) {
 }
 
 export default function HeroFactory({ services = [], stats = null, onRefreshStats }) {
+  const [interfaceMode, setInterfaceMode] = useState(() => (
+    typeof window !== 'undefined' && window.location.hash === '#admin' ? 'admin' : 'user'
+  )) // 'user' | 'admin'
   const [menuOpen, setMenuOpen] = useState(false)
   const [activeModal, setActiveModal] = useState(null) // 'track' | 'complaint' | 'profile' | 'book' | 'register' | null
   const [trackOrderCode, setTrackOrderCode] = useState('')
   const [scrolled, setScrolled] = useState(false)
   const [hoveredBar, setHoveredBar] = useState(null)
+
+  const switchInterfaceMode = (nextMode) => {
+    setInterfaceMode(nextMode)
+    setActiveModal(null)
+    setMenuOpen(false)
+    if (typeof window !== 'undefined') {
+      const targetHash = nextMode === 'admin' ? '#admin' : ''
+      if (window.location.hash !== targetHash) {
+        window.history.replaceState(null, '', targetHash || window.location.pathname + window.location.search)
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
 
   // Live multi-user session state (customer or staff)
   const [profileData, setProfileData] = useState(null)
@@ -168,6 +189,8 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
 
   // Customer portal live data
   const [myOrders, setMyOrders] = useState([])
+  const [selectedMyOrder, setSelectedMyOrder] = useState(null)
+  const [loadingMyOrder, setLoadingMyOrder] = useState(false)
   const [orderFilter, setOrderFilter] = useState({ status: '', q: '' })
   const [myNotifications, setMyNotifications] = useState([])
   const [myComplaints, setMyComplaints] = useState([])
@@ -355,7 +378,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
     const handleGlobalClick = (e) => {
       const target = e.target.closest('a, button, [data-modal]')
       if (!target) return
-      if (target.closest('[role="dialog"]')) return
+      if (target.closest('[role="dialog"], [data-admin-workspace="true"], [data-ui-toggle="true"]')) return
 
       const modalAttr = target.getAttribute('data-modal') || target.closest('[data-modal]')?.getAttribute('data-modal')
       if (modalAttr && ['track', 'complaint', 'profile', 'book', 'register'].includes(modalAttr)) {
@@ -426,6 +449,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
     setProfileSaveMsg(null)
     setProfileSaveErr(null)
     setOrderFilter({ status: '', q: '' })
+    setSelectedMyOrder(null)
     setAccountTab('orders')
   }
 
@@ -612,6 +636,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
         orderCode: data.order_code,
         orderId: data.order_id,
         bagId: data.bag_id,
+        qrPayload: data.qr_payload || `HYDRAWASH|${data.order_code}|${data.bag_id}`,
         status: data.status,
         serviceName: submitItems.length === 1 ? submitItems[0].service_name : `${submitItems.length} care selections`,
         itemName: submitItems.map((x) => `${x.quantity}× ${x.item_name}`).join(', '),
@@ -814,6 +839,22 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
   const dailyThroughput = stats?.daily_throughput || []
   const maxDailyItems = Math.max(1, ...dailyThroughput.map((d) => Number(d.items_received || 0)))
 
+  if (interfaceMode === 'admin') {
+    return (
+      <AdminWorkspace
+        stats={stats}
+        staffSession={staffSession}
+        onStaffLoginSuccess={async (staffInfo) => {
+          setStaffSession(staffInfo)
+          await loadSession()
+        }}
+        onLogout={handleLogout}
+        onSwitchToUser={() => switchInterfaceMode('user')}
+        onRefreshStats={onRefreshStats}
+      />
+    )
+  }
+
   return (
     <div
       ref={heroRef}
@@ -849,6 +890,30 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
             <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F4F1EA]/5 border border-[#F4F1EA]/10 text-[10px] font-mono uppercase tracking-wider text-[#DCD2C4]">
               <span className={`w-1.5 h-1.5 rounded-full ${stats ? 'bg-[#22C55E] shadow-[0_0_8px_#22C55E]' : 'bg-[#FF7A1A]'} animate-pulse`} />
               <span>{stats ? 'DB Online' : 'Connecting'}</span>
+            </div>
+
+            <div
+              data-ui-toggle="true"
+              className="hidden lg:inline-flex items-center p-0.5 rounded-full bg-black/70 border border-[#F4F1EA]/15"
+              role="group"
+              aria-label="Interface mode switcher"
+            >
+              <button
+                type="button"
+                aria-pressed="true"
+                onClick={() => switchInterfaceMode('user')}
+                className="px-2.5 py-1 rounded-full text-[11px] font-mono font-bold bg-[#F4F1EA] text-black cursor-pointer"
+              >
+                User
+              </button>
+              <button
+                type="button"
+                onClick={() => switchInterfaceMode('admin')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono text-[#DCD2C4] hover:text-[#FF7A1A] transition cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3 h-3" />
+                <span>Admin</span>
+              </button>
             </div>
           </div>
 
@@ -968,6 +1033,15 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                 </button>
                 <button
                   type="button"
+                  data-ui-toggle="true"
+                  onClick={() => switchInterfaceMode('admin')}
+                  className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-xl text-[#FF7A1A] bg-[#FF7A1A]/10 border border-[#FF7A1A]/30 hover:bg-[#FF7A1A]/20 transition-colors cursor-pointer"
+                >
+                  <ArrowLeftRight className="w-4 h-4" />
+                  <span>Switch to Admin Interface</span>
+                </button>
+                <button
+                  type="button"
                   data-modal="register"
                   onClick={() => { setMenuOpen(false); setActiveModal('register') }}
                   className="w-full text-left px-3 py-2 rounded-xl text-[#DCD2C4] hover:text-[#FF7A1A] hover:bg-[#F4F1EA]/10 transition-colors cursor-pointer"
@@ -1008,12 +1082,36 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
               initial={{ opacity: 0, y: 10 }}
               animate={heroInView ? { opacity: 1, y: 0 } : {}}
               transition={{ duration: 0.4, delay: 0.1 }}
-              className="inline-flex items-center gap-2 mb-6"
+              className="inline-flex flex-wrap items-center gap-2.5 mb-6"
             >
               <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs font-semibold tracking-wide backdrop-blur-md">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#FF7A1A] shadow-[0_0_8px_#FF7A1A] animate-pulse" />
                 Smart Laundry for Hostel Life
               </span>
+
+              <div
+                data-ui-toggle="true"
+                className="inline-flex items-center p-1 rounded-full border border-[#F4F1EA]/20 bg-black/70 backdrop-blur-md"
+                role="group"
+                aria-label="Toggle between User Interface and Admin Interface"
+              >
+                <button
+                  type="button"
+                  aria-pressed="true"
+                  onClick={() => switchInterfaceMode('user')}
+                  className="px-3 py-1 rounded-full text-[11px] font-mono font-bold bg-[#F4F1EA] text-black transition cursor-pointer"
+                >
+                  User UI
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchInterfaceMode('admin')}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-mono text-[#DCD2C4] hover:text-[#FF7A1A] transition cursor-pointer"
+                >
+                  <ArrowLeftRight className="w-3 h-3" />
+                  <span>Admin UI</span>
+                </button>
+              </div>
             </motion.div>
 
             <motion.h1
@@ -1638,14 +1736,25 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                               <p className="text-[11px] font-mono text-[#FF7A1A]">{staffSession.role} Account</p>
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={handleLogout}
-                            className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-full border border-red-500/30 text-red-400 text-xs hover:bg-red-500/10 transition cursor-pointer"
-                          >
-                            <LogOut className="w-3.5 h-3.5" />
-                            <span>Sign Out</span>
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              data-ui-toggle="true"
+                              onClick={() => switchInterfaceMode('admin')}
+                              className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-full bg-[#FF7A1A] text-black text-xs font-display font-bold hover:bg-[#ff8c38] transition cursor-pointer"
+                            >
+                              <ArrowLeftRight className="w-3.5 h-3.5" />
+                              <span>Full Admin Console</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleLogout}
+                              className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-full border border-red-500/30 text-red-400 text-xs hover:bg-red-500/10 transition cursor-pointer"
+                            >
+                              <LogOut className="w-3.5 h-3.5" />
+                              <span>Sign Out</span>
+                            </button>
+                          </div>
                         </div>
 
                         <div className="flex gap-2 mb-4 border-b border-[#F4F1EA]/10 pb-3">
@@ -1895,30 +2004,76 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                             </div>
 
                             {myOrders.length > 0 ? (
-                              <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                                 {myOrders.map((ord) => (
-                                  <button
+                                  <div
                                     key={ord.order_code}
-                                    type="button"
-                                    onClick={() => {
-                                      setTrackOrderCode(ord.order_code)
-                                      setActiveModal('track')
-                                    }}
-                                    className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/5 text-xs hover:border-[#FF7A1A]/40 transition cursor-pointer"
+                                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/5 text-xs hover:border-[#FF7A1A]/40 transition"
                                   >
-                                    <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setTrackOrderCode(ord.order_code)
+                                        setActiveModal('track')
+                                      }}
+                                      className="flex items-center gap-2 text-left cursor-pointer"
+                                    >
                                       <span className="font-mono text-[#FF7A1A] font-bold">#{ord.order_code}</span>
                                       <span className="text-[10px] text-[#A89F91] font-mono">({ord.total_count} items)</span>
+                                    </button>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          if (selectedMyOrder?.order_code === ord.order_code) {
+                                            setSelectedMyOrder(null)
+                                            return
+                                          }
+                                          setLoadingMyOrder(true)
+                                          try {
+                                            const detail = await fetchMyOrderDetail(ord.order_code)
+                                            setSelectedMyOrder(detail)
+                                          } catch {
+                                            setSelectedMyOrder({
+                                              order_code: ord.order_code,
+                                              bag_id: profileData?.bag_id,
+                                              status: ord.status,
+                                              total_count: ord.total_count,
+                                            })
+                                          } finally {
+                                            setLoadingMyOrder(false)
+                                          }
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[#FF7A1A]/40 bg-[#FF7A1A]/10 text-[10px] font-mono text-[#FF7A1A] hover:bg-[#FF7A1A]/20 transition cursor-pointer"
+                                      >
+                                        <QrCode className="w-3 h-3" />
+                                        <span>{selectedMyOrder?.order_code === ord.order_code ? 'Hide QR' : 'QR'}</span>
+                                      </button>
+                                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FF7A1A]/15 text-[#FF7A1A]">
+                                        {ord.status}
+                                      </span>
                                     </div>
-                                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FF7A1A]/15 text-[#FF7A1A]">
-                                      {ord.status}
-                                    </span>
-                                  </button>
+                                  </div>
                                 ))}
                               </div>
                             ) : (
                               <div className="p-3 rounded-xl bg-[#141416] border border-[#F4F1EA]/5 text-xs text-[#A89F91] font-mono text-center">
                                 No orders found.
+                              </div>
+                            )}
+
+                            {loadingMyOrder && (
+                              <p className="text-[11px] font-mono text-[#A89F91] text-center py-2">Loading QR pass...</p>
+                            )}
+
+                            {selectedMyOrder && !loadingMyOrder && (
+                              <div className="pt-2">
+                                <QrCodeCard
+                                  payload={selectedMyOrder.qr_payload}
+                                  orderCode={selectedMyOrder.order_code}
+                                  bagId={selectedMyOrder.bag_id || profileData?.bag_id}
+                                  compact
+                                />
                               </div>
                             )}
                           </div>
@@ -2242,6 +2397,15 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                         <h3 className="text-2xl font-display font-extrabold text-[#F4F1EA] mb-3">
                           Order #{bookSuccess.orderCode}
                         </h3>
+
+                        <div className="mb-3 w-full max-w-sm">
+                          <QrCodeCard
+                            payload={bookSuccess.qrPayload}
+                            orderCode={bookSuccess.orderCode}
+                            bagId={bookSuccess.bagId}
+                            compact
+                          />
+                        </div>
 
                         <div className="my-2 p-3.5 rounded-2xl bg-black/60 border border-[#FF7A1A]/30 text-left w-full max-w-sm space-y-2 text-xs">
                           <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">

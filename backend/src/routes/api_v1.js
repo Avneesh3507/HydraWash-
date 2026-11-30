@@ -15,6 +15,7 @@ const {
   buildOrderLines,
   insertOrderItemsAndSyncTotals,
   ensureInitialOrderHistory,
+  buildQrPayload,
 } = require('../utils/orderService');
 
 const router = express.Router();
@@ -440,6 +441,7 @@ router.post('/book', async (req, res) => {
       order_id: createdOrder.order_id,
       order_code: createdOrder.order_code,
       bag_id: cust.bag_id,
+      qr_payload: buildQrPayload(createdOrder.order_code, cust.bag_id),
       status: createdOrder.status,
       total_count: createdOrder.total_count,
       total_amount: createdOrder.total_amount,

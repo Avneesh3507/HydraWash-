@@ -167,6 +167,27 @@ export function updateAdminOrderStatus(code, payload) {
   });
 }
 
+export function deleteAdminOrder(code) {
+  return apiRequest(`/api/admin/orders/${encodeURIComponent(code)}`, {
+    method: 'DELETE',
+    auth: true,
+  });
+}
+
+export function scanAdminOrderQr(qrData) {
+  return apiRequest('/api/admin/orders/scan-qr', {
+    method: 'POST',
+    body: { qr_data: qrData },
+    auth: true,
+  });
+}
+
+export function fetchAdminCustomers({ q = '', page = 1, limit = 50 } = {}) {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+  if (q) params.set('q', q);
+  return apiRequest(`/api/admin/customers?${params.toString()}`, { auth: true });
+}
+
 export function fetchAdminComplaints() {
   return apiRequest('/api/admin/complaints', { auth: true });
 }

@@ -9,6 +9,7 @@ const {
   buildOrderLines,
   insertOrderItemsAndSyncTotals,
   ensureInitialOrderHistory,
+  buildQrPayload,
 } = require('../utils/orderService');
 
 router.use(requireAuth('customer'));
@@ -40,9 +41,11 @@ router.get('/', asyncHandler(async (req, res) => {
 // GET /api/orders/:code -> "View" button
 router.get('/:code', asyncHandler(async (req, res) => {
   const [[order]] = await db.query(
-    `SELECT order_id, order_code, order_date, pickup_date, delivery_date, status,
-            total_count, total_amount, remarks
-       FROM laundry_order WHERE order_code = ? AND customer_id = ?`,
+    `SELECT o.order_id, o.order_code, o.order_date, o.pickup_date, o.delivery_date, o.status,
+            o.total_count, o.total_amount, o.remarks, c.bag_id
+       FROM laundry_order o
+       JOIN customer c ON c.customer_id = o.customer_id
+      WHERE o.order_code = ? AND o.customer_id = ?`,
     [req.params.code, req.user.id]);
   if (!order) throw new HttpError(404, 'Order not found');
 
@@ -59,7 +62,13 @@ router.get('/:code', asyncHandler(async (req, res) => {
       WHERE order_id = ? ORDER BY scheduled_time`, [order.order_id]);
 
   delete order.order_id;
-  res.json({ ...order, items, timeline, deliveries });
+  res.json({
+    ...order,
+    qr_payload: buildQrPayload(order.order_code, order.bag_id),
+    items,
+    timeline,
+    deliveries,
+  });
 }));
 
 // POST /api/orders  body: { items:[{item_id, quantity, service_id?}], pickup_date?, remarks? }

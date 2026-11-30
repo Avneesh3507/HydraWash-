@@ -111,31 +111,60 @@ async function ensureInitialOrderHistory(conn, orderId, status = 'Created', note
   }
 }
 
-/**
- * Executes an order status transition cleanly on both standard MySQL 8 (with triggers)
- * and triggerless engines (like TiDB Cloud Serverless) without calling stored procedures.
- */
-async function transitionOrderStatus(conn, { orderCode, nextStatus, staffId, staffRole, note }) {
-  if (!STATUSES.includes(nextStatus)) throw new HttpError(400, 'Unknown status');
-  if (staffRole === 'Delivery' && nextStatus !== 'Delivered') {
-    throw new HttpError(403, 'Delivery staff can only mark orders Delivered');
-  }
-  const cleanNote = note ? String(note).trim().slice(0, 255) : null;
-  if (nextStatus === 'Reverted' && !cleanNote) {
-    throw new HttpError(400, 'A note (reason) is required when reverting an order');
+const WORKFLOW_CHAIN = ['Created', 'Pending', 'Accepted', 'Ready', 'Delivered'];
+
+function buildQrPayload(orderCode, bagId = '') {
+  const cleanCode = String(orderCode || '').trim();
+  const cleanBag = String(bagId || '').trim().toUpperCase();
+  return cleanBag ? `HYDRAWASH|${cleanCode}|${cleanBag}` : `HYDRAWASH|${cleanCode}`;
+}
+
+function parseQrOrderPayload(rawInput) {
+  const raw = String(rawInput || '').trim();
+  if (!raw) throw new HttpError(400, 'QR code data is empty.');
+
+  // JSON format: { order_code, bag_id? }
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw);
+      const codeMatch = /^\d{6}$/.exec(String(parsed?.order_code || '').trim());
+      if (codeMatch) {
+        return {
+          orderCode: codeMatch[0],
+          bagId: parsed?.bag_id ? String(parsed.bag_id).trim().toUpperCase() : null,
+        };
+      }
+    } catch {
+      // fall through
+    }
   }
 
-  const [[ord]] = await conn.query(
-    'SELECT order_id, customer_id, subscription_id, status FROM laundry_order WHERE order_code = ? LIMIT 1 FOR UPDATE',
-    [orderCode]
-  );
-  if (!ord) throw new HttpError(404, 'Order not found');
-
-  const allowed = NEXT_STATUS[ord.status] || [];
-  if (!allowed.includes(nextStatus)) {
-    throw new HttpError(400, 'Invalid order status transition');
+  // HYDRAWASH|123456|BAG-XXXX or HYDRAWASH:123456
+  const pipeParts = raw.split(/[|:]/).map((p) => p.trim()).filter(Boolean);
+  if (pipeParts.length >= 2 && /^HYDRAWASH$/i.test(pipeParts[0])) {
+    const codeMatch = /^\d{6}$/.exec(pipeParts[1]);
+    if (codeMatch) {
+      return {
+        orderCode: codeMatch[0],
+        bagId: pipeParts[2] ? pipeParts[2].toUpperCase() : null,
+      };
+    }
   }
 
+  // Direct 6-digit code, #123456, or URL containing /123456
+  const digitMatch = /(?:#|\/|order(?:_code)?=|\b)(\d{6})\b/i.exec(raw);
+  if (digitMatch) {
+    const bagMatch = /\b(BAG-[A-Z0-9]+)\b/i.exec(raw);
+    return {
+      orderCode: digitMatch[1],
+      bagId: bagMatch ? bagMatch[1].toUpperCase() : null,
+    };
+  }
+
+  throw new HttpError(400, 'Invalid HydraWash QR code. No 6-digit order code found.');
+}
+
+async function applySingleStatusTransition(conn, ord, targetStatus, staffId, cleanNote) {
   const [[{ cnt: beforeCnt }]] = await conn.query(
     'SELECT COUNT(*) AS cnt FROM order_status_history WHERE order_id = ?',
     [ord.order_id]
@@ -152,7 +181,7 @@ async function transitionOrderStatus(conn, { orderCode, nextStatus, staffId, sta
         SET status = ?,
             delivery_date = CASE WHEN ? = 'Delivered' THEN CURDATE() ELSE delivery_date END
       WHERE order_id = ?`,
-    [nextStatus, nextStatus, ord.order_id]
+    [targetStatus, targetStatus, ord.order_id]
   );
 
   try {
@@ -170,21 +199,97 @@ async function transitionOrderStatus(conn, { orderCode, nextStatus, staffId, sta
   if (Number(afterCnt) === Number(beforeCnt)) {
     await conn.query(
       'INSERT INTO order_status_history (order_id, old_status, new_status, changed_by, note) VALUES (?, ?, ?, ?, ?)',
-      [ord.order_id, ord.status, nextStatus, staffId || null, cleanNote]
+      [ord.order_id, ord.status, targetStatus, staffId || null, cleanNote]
     );
     await conn.query(
       'INSERT INTO notification (customer_id, order_id, title, message) VALUES (?, ?, ?, ?)',
-      [ord.customer_id, ord.order_id, `Order #${orderCode} ${nextStatus}`, `Your order #${orderCode} is now ${nextStatus}.`]
+      [ord.customer_id, ord.order_id, `Order #${ord.order_code} ${targetStatus}`, `Your order #${ord.order_code} is now ${targetStatus}.`]
     );
-    if (nextStatus === 'Reverted' && ord.subscription_id) {
+    if (targetStatus === 'Reverted' && ord.subscription_id) {
       await conn.query(
         'UPDATE customer_subscription SET cycles_used = GREATEST(cycles_used - 1, 0) WHERE subscription_id = ?',
         [ord.subscription_id]
       );
     }
   }
+}
 
+/**
+ * Executes an order status transition cleanly on both standard MySQL 8 (with triggers)
+ * and triggerless engines (like TiDB Cloud Serverless) without calling stored procedures.
+ * When `cascade` is true (admin quick-edit / QR scan), walks intermediate workflow states cleanly.
+ */
+async function transitionOrderStatus(conn, { orderCode, nextStatus, staffId, staffRole, note, cascade = false }) {
+  if (!STATUSES.includes(nextStatus)) throw new HttpError(400, 'Unknown status');
+  if (staffRole === 'Delivery' && nextStatus !== 'Delivered') {
+    throw new HttpError(403, 'Delivery staff can only mark orders Delivered');
+  }
+  const cleanNote = note ? String(note).trim().slice(0, 255) : null;
+  if (nextStatus === 'Reverted' && !cleanNote) {
+    throw new HttpError(400, 'A note (reason) is required when reverting an order');
+  }
+
+  const [[ord]] = await conn.query(
+    'SELECT order_id, order_code, customer_id, subscription_id, status FROM laundry_order WHERE order_code = ? LIMIT 1 FOR UPDATE',
+    [orderCode]
+  );
+  if (!ord) throw new HttpError(404, 'Order not found');
+
+  if (cascade && ord.status === nextStatus) {
+    return {
+      order_code: orderCode,
+      status: ord.status,
+      already_in_status: true,
+      next_statuses: NEXT_STATUS[ord.status],
+    };
+  }
+
+  if (cascade && WORKFLOW_CHAIN.includes(nextStatus)) {
+    if (ord.status === 'Reverted') {
+      throw new HttpError(400, 'Cannot advance a Reverted order');
+    }
+    const curIdx = WORKFLOW_CHAIN.indexOf(ord.status);
+    const dstIdx = WORKFLOW_CHAIN.indexOf(nextStatus);
+    if (curIdx === -1 || dstIdx <= curIdx) {
+      throw new HttpError(400, 'Invalid order status transition');
+    }
+    let current = { ...ord };
+    for (let i = curIdx + 1; i <= dstIdx; i++) {
+      const stepTarget = WORKFLOW_CHAIN[i];
+      await applySingleStatusTransition(conn, current, stepTarget, staffId, i === dstIdx ? cleanNote : null);
+      current = { ...current, status: stepTarget };
+    }
+    return { order_code: orderCode, status: nextStatus, next_statuses: NEXT_STATUS[nextStatus] };
+  }
+
+  const allowed = NEXT_STATUS[ord.status] || [];
+  if (!allowed.includes(nextStatus)) {
+    throw new HttpError(400, 'Invalid order status transition');
+  }
+
+  await applySingleStatusTransition(conn, ord, nextStatus, staffId, cleanNote);
   return { order_code: orderCode, status: nextStatus, next_statuses: NEXT_STATUS[nextStatus] };
+}
+
+/**
+ * Deletes an order inside a transaction and refunds the wash cycle if the order had not completed/reverted.
+ */
+async function deleteOrderByCode(conn, orderCode) {
+  const [[ord]] = await conn.query(
+    'SELECT order_id, order_code, subscription_id, status FROM laundry_order WHERE order_code = ? LIMIT 1 FOR UPDATE',
+    [orderCode]
+  );
+  if (!ord) throw new HttpError(404, 'Order not found');
+
+  if (ord.subscription_id && ord.status !== 'Reverted' && ord.status !== 'Delivered') {
+    await conn.query(
+      'UPDATE customer_subscription SET cycles_used = GREATEST(cycles_used - 1, 0) WHERE subscription_id = ?',
+      [ord.subscription_id]
+    );
+  }
+
+  await conn.query('DELETE FROM laundry_order WHERE order_id = ?', [ord.order_id]);
+  return { ok: true, order_code: ord.order_code };
 }
 
 module.exports = {
@@ -192,4 +297,7 @@ module.exports = {
   insertOrderItemsAndSyncTotals,
   ensureInitialOrderHistory,
   transitionOrderStatus,
+  deleteOrderByCode,
+  buildQrPayload,
+  parseQrOrderPayload,
 };
