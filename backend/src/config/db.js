@@ -22,12 +22,23 @@ function shouldUseSsl(host, explicitFlag) {
   return Boolean(host && host !== '127.0.0.1' && host !== 'localhost' && host !== '::1');
 }
 
+function buildSslConfig(host, explicitFlag) {
+  if (!shouldUseSsl(host, explicitFlag)) return undefined;
+  return {
+    minVersion: 'TLSv1.2',
+    rejectUnauthorized: false,
+    servername: host,
+  };
+}
+
 function resolveDbSettings() {
   const connUri = process.env.DATABASE_URL || process.env.MYSQL_URL || process.env.MYSQL_PUBLIC_URL || '';
   if (connUri) {
     try {
       const u = new URL(connUri);
-      const rawName = u.pathname.replace(/^\/+/, '') || process.env.DB_NAME || 'hydrawash_db';
+      const pathDb = u.pathname.replace(/^\/+/, '');
+      const isSystemSchema = /^(sys|mysql|information_schema|performance_schema)$/i.test(pathDb);
+      const rawName = (!pathDb || isSystemSchema) ? (process.env.DB_NAME || 'hydrawash_db') : pathDb;
       const dbName = /^[a-zA-Z0-9_]+$/.test(rawName) ? rawName : 'hydrawash_db';
       const sslParam = u.searchParams.get('ssl') || u.searchParams.get('sslmode') || process.env.DB_SSL || process.env.MYSQL_SSL;
       return {
@@ -37,7 +48,7 @@ function resolveDbSettings() {
         user: decodeURIComponent(u.username || 'root'),
         password: decodeURIComponent(u.password || ''),
         database: dbName,
-        ssl: shouldUseSsl(u.hostname, sslParam) ? { rejectUnauthorized: false } : undefined,
+        ssl: buildSslConfig(u.hostname, sslParam),
       };
     } catch {
       // fall through to individual env vars
@@ -55,7 +66,7 @@ function resolveDbSettings() {
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     database: dbName,
-    ssl: shouldUseSsl(host, explicitSsl) ? { rejectUnauthorized: false } : undefined,
+    ssl: buildSslConfig(host, explicitSsl),
   };
 }
 
